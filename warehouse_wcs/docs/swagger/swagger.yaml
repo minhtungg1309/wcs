@@ -1,0 +1,693 @@
+basePath: /api/v1/wcs
+definitions:
+  domain.AreaType:
+    enum:
+    - DIRECT_STORAGE
+    - SHUTTLE_GRID
+    - FREE_SPACE
+    - CONVEYOR_NETWORK
+    - HYBRID
+    type: string
+    x-enum-varnames:
+    - AreaTypeDirectStorage
+    - AreaTypeShuttleGrid
+    - AreaTypeFreeSpace
+    - AreaTypeConveyorNetwork
+    - AreaTypeHybrid
+  domain.BindingType:
+    enum:
+    - DIRECT_ADDRESS
+    - GRAPH_NODE
+    - STATION
+    - LANE_SLOT
+    type: string
+    x-enum-varnames:
+    - BindingDirectAddress
+    - BindingGraphNode
+    - BindingStation
+    - BindingLaneSlot
+  domain.CoordinateSystem:
+    enum:
+    - SLOT_ADDRESS
+    - LINEAR_1D
+    - GRID_MM
+    - CONTINUOUS_MM
+    type: string
+    x-enum-varnames:
+    - CoordSlotAddress
+    - CoordLinear1D
+    - CoordGridMM
+    - CoordContinuousMM
+  domain.DispatchOwner:
+    enum:
+    - WCS
+    - VENDOR
+    type: string
+    x-enum-varnames:
+    - DispatchOwnerWCS
+    - DispatchOwnerVendor
+  domain.LocationType:
+    enum:
+    - STORAGE
+    - BUFFER
+    - HANDOFF
+    - FLOOR
+    type: string
+    x-enum-varnames:
+    - LocationTypeStorage
+    - LocationTypeBuffer
+    - LocationTypeHandoff
+    - LocationTypeFloor
+  domain.SiteEnvironment:
+    enum:
+    - SIMULATION
+    - PRODUCTION
+    type: string
+    x-enum-varnames:
+    - SiteEnvSimulation
+    - SiteEnvProduction
+  domain.SiteMode:
+    enum:
+    - SIMULATION
+    - AUTO
+    - MAINTENANCE
+    type: string
+    x-enum-varnames:
+    - SiteModeSimulation
+    - SiteModeAuto
+    - SiteModeMaintenance
+  mapspace.LayoutBindingInput:
+    properties:
+      access_node_code:
+        type: string
+      binding_type:
+        $ref: '#/definitions/domain.BindingType'
+      depth_index:
+        type: integer
+      device_address:
+        type: object
+      lane_code:
+        type: string
+      location_code:
+        type: string
+      location_type:
+        $ref: '#/definitions/domain.LocationType'
+      max_weight_kg:
+        type: number
+      physical_slot_ref:
+        type: string
+      station_code:
+        type: string
+    required:
+    - binding_type
+    - location_code
+    - location_type
+    - physical_slot_ref
+    type: object
+  mapspace.LayoutEdgeInput:
+    properties:
+      attributes:
+        type: object
+      cost_weight:
+        type: integer
+      distance_mm:
+        type: integer
+      edge_type:
+        type: string
+      from_node_code:
+        type: string
+      limit_weight_kg:
+        type: number
+      max_velocity_mms:
+        type: integer
+      required_capabilities:
+        items:
+          type: string
+        type: array
+      to_node_code:
+        type: string
+    required:
+    - from_node_code
+    - to_node_code
+    type: object
+  mapspace.LayoutNodeInput:
+    properties:
+      attributes:
+        type: object
+      code:
+        type: string
+      heading_deg:
+        type: integer
+      is_enabled:
+        type: boolean
+      point_type:
+        type: string
+      required_capabilities:
+        items:
+          type: string
+        type: array
+      x:
+        type: integer
+      "y":
+        type: integer
+      z:
+        type: integer
+    required:
+    - code
+    - point_type
+    type: object
+  mapspace.LayoutStationInput:
+    properties:
+      attributes:
+        type: object
+      capacity:
+        type: integer
+      carry_mode:
+        type: string
+      code:
+        type: string
+      node_code:
+        type: string
+      station_type:
+        type: string
+    required:
+    - code
+    - station_type
+    type: object
+  mapspace.SaveSubMapLayoutInput:
+    properties:
+      bindings:
+        items:
+          $ref: '#/definitions/mapspace.LayoutBindingInput'
+        type: array
+      edges:
+        items:
+          $ref: '#/definitions/mapspace.LayoutEdgeInput'
+        type: array
+      nodes:
+        items:
+          $ref: '#/definitions/mapspace.LayoutNodeInput'
+        type: array
+      stations:
+        items:
+          $ref: '#/definitions/mapspace.LayoutStationInput'
+        type: array
+    type: object
+  mapspace.UpsertAreaInput:
+    properties:
+      area_type:
+        $ref: '#/definitions/domain.AreaType'
+      attributes:
+        type: object
+      code:
+        type: string
+      dispatch_owner:
+        $ref: '#/definitions/domain.DispatchOwner'
+      name:
+        type: string
+      workflow_strategy:
+        type: string
+    required:
+    - area_type
+    - code
+    - name
+    type: object
+  mapspace.UpsertSiteInput:
+    properties:
+      environment:
+        $ref: '#/definitions/domain.SiteEnvironment'
+      external_site_id:
+        type: string
+      mode:
+        $ref: '#/definitions/domain.SiteMode'
+      name:
+        type: string
+      site_code:
+        type: string
+      status:
+        type: string
+    required:
+    - name
+    - site_code
+    type: object
+  mapspace.UpsertSubMapInput:
+    properties:
+      area_id:
+        type: string
+      attributes:
+        type: object
+      background_url:
+        type: string
+      code:
+        type: string
+      coordinate_system:
+        $ref: '#/definitions/domain.CoordinateSystem'
+      floor_no:
+        type: integer
+      height_mm:
+        type: integer
+      origin_x_mm:
+        type: integer
+      origin_y_mm:
+        type: integer
+      width_mm:
+        type: integer
+    required:
+    - area_id
+    - code
+    type: object
+  mapspace.UpsertTopologyLinkInput:
+    properties:
+      bidirectional:
+        type: boolean
+      from_station_id:
+        type: string
+      link_type:
+        type: string
+      to_station_id:
+        type: string
+      travel_cost_ms:
+        type: integer
+    required:
+    - from_station_id
+    - link_type
+    - to_station_id
+    type: object
+  response.Envelope:
+    properties:
+      code:
+        example: 200
+        type: integer
+      data: {}
+      message:
+        example: Success
+        type: string
+    type: object
+info:
+  contact: {}
+  description: Standalone Agnostic WCS / RCS REST API (Map, Binding, Devices & Execution)
+  title: Warehouse WCS API
+  version: "1.0"
+paths:
+  /healthz:
+    get:
+      description: Check WCS server liveness
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Envelope'
+      summary: Health check
+      tags:
+      - System
+  /map-versions/{version_id}/seed-tower-m1:
+    post:
+      parameters:
+      - description: MapVersion UUID (must be DRAFT)
+        in: path
+        name: version_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Envelope'
+      summary: Seed Steel Plate Tower M1 10-floor top-down grid template into DRAFT
+        version
+      tags:
+      - Map · Versions
+  /map-versions/{version_id}/snapshot:
+    get:
+      description: Returns site, version, areas, sub_maps, nodes, edges, stations,
+        topology_links, bindings and access points
+      parameters:
+      - description: MapVersion UUID
+        in: path
+        name: version_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Envelope'
+      summary: Get full snapshot of a map version
+      tags:
+      - Map · Versions
+  /map-versions/{version_id}/sub-maps:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: MapVersion UUID
+        in: path
+        name: version_id
+        required: true
+        type: string
+      - description: SubMap payload
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/mapspace.UpsertSubMapInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Envelope'
+      summary: Create or update floor sub-map in DRAFT version
+      tags:
+      - Map · SubMaps
+  /map-versions/{version_id}/topology-links:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: MapVersion UUID
+        in: path
+        name: version_id
+        required: true
+        type: string
+      - description: TopologyLink payload
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/mapspace.UpsertTopologyLinkInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Envelope'
+      summary: Create or update cross-floor / cross-area topology link
+      tags:
+      - Map · Topology
+  /map-versions/{version_id}/validate:
+    post:
+      parameters:
+      - description: MapVersion UUID
+        in: path
+        name: version_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Envelope'
+      summary: Validate map version readiness
+      tags:
+      - Map · Versions
+  /sites:
+    get:
+      description: List all configured warehouse sites in WCS
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Envelope'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.Envelope'
+      summary: List sites
+      tags:
+      - Map · Sites
+    post:
+      consumes:
+      - application/json
+      description: Create or update a warehouse site in WCS (standalone via site_code;
+        external_site_id optional)
+      parameters:
+      - description: Site payload
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/mapspace.UpsertSiteInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Envelope'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.Envelope'
+      summary: Create or update site
+      tags:
+      - Map · Sites
+  /sites/{site_id}:
+    delete:
+      parameters:
+      - description: Site UUID
+        in: path
+        name: site_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Envelope'
+      summary: Delete site
+      tags:
+      - Map · Sites
+  /sites/{site_id}/areas:
+    get:
+      parameters:
+      - description: Site UUID
+        in: path
+        name: site_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Envelope'
+      summary: List operational areas of a site
+      tags:
+      - Map · Areas
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Site UUID
+        in: path
+        name: site_id
+        required: true
+        type: string
+      - description: Area payload
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/mapspace.UpsertAreaInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Envelope'
+      summary: Create or update operational area
+      tags:
+      - Map · Areas
+  /sites/{site_id}/areas/{area_id}:
+    delete:
+      parameters:
+      - description: Site UUID
+        in: path
+        name: site_id
+        required: true
+        type: string
+      - description: Area UUID
+        in: path
+        name: area_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Envelope'
+      summary: Delete operational area
+      tags:
+      - Map · Areas
+  /sites/{site_id}/locations/export:
+    get:
+      parameters:
+      - description: Site UUID
+        in: path
+        name: site_id
+        required: true
+        type: string
+      - description: Optional MapVersion UUID (defaults to PUBLISHED)
+        in: query
+        name: version_id
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Envelope'
+      summary: Export location catalog from WCS map for WMS consumption
+      tags:
+      - Map · Locations
+  /sites/{site_id}/map-versions:
+    get:
+      parameters:
+      - description: Site UUID
+        in: path
+        name: site_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Envelope'
+      summary: List map versions of a site
+      tags:
+      - Map · Versions
+    post:
+      parameters:
+      - description: Site UUID
+        in: path
+        name: site_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/response.Envelope'
+      summary: Create new DRAFT map version
+      tags:
+      - Map · Versions
+  /sites/{site_id}/map-versions/{version_id}/publish:
+    post:
+      parameters:
+      - description: Site UUID
+        in: path
+        name: site_id
+        required: true
+        type: string
+      - description: MapVersion UUID
+        in: path
+        name: version_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Envelope'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.Envelope'
+      summary: Publish map version (atomically retires previous published version)
+      tags:
+      - Map · Versions
+  /sub-maps/{sub_map_id}:
+    delete:
+      parameters:
+      - description: SubMap UUID
+        in: path
+        name: sub_map_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Envelope'
+      summary: Delete floor sub-map from DRAFT version
+      tags:
+      - Map · SubMaps
+  /sub-maps/{sub_map_id}/layout:
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: SubMap UUID
+        in: path
+        name: sub_map_id
+        required: true
+        type: string
+      - description: Floor layout payload
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/mapspace.SaveSubMapLayoutInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Envelope'
+      summary: Atomically save nodes, edges, stations and location bindings of a floor
+        sub-map
+      tags:
+      - Map · SubMaps
+  /topology-links/{link_id}:
+    delete:
+      parameters:
+      - description: TopologyLink UUID
+        in: path
+        name: link_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Envelope'
+      summary: Delete topology link
+      tags:
+      - Map · Topology
+securityDefinitions:
+  BearerAuth:
+    in: header
+    name: Authorization
+    type: apiKey
+swagger: "2.0"

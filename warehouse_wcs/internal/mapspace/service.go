@@ -1,0 +1,1057 @@
+package mapspace
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"math"
+	"strings"
+
+	"github.com/google/uuid"
+
+	"warehouse_wcs/internal/domain"
+	"warehouse_wcs/internal/ports"
+)
+
+// Service orchestrates map configuration, validation, publishing, and location bindings.
+type Service struct {
+	repo  ports.MapRepository
+	txMgr ports.TxManager
+}
+
+func NewService(repo ports.MapRepository, txMgr ports.TxManager) *Service {
+	return &Service{
+		repo:  repo,
+		txMgr: txMgr,
+	}
+}
+
+// -----------------------------------------------------------------------------
+// SITES & AREAS
+// -----------------------------------------------------------------------------
+
+type UpsertSiteInput struct {
+	ExternalSiteID *string                `json:"external_site_id,omitempty"`
+	SiteCode       string                 `json:"site_code" binding:"required"`
+	Name           string                 `json:"name" binding:"required"`
+	Environment    domain.SiteEnvironment `json:"environment"`
+	Mode           domain.SiteMode        `json:"mode"`
+	Status         string                 `json:"status"`
+}
+
+func (s *Service) ListSites(ctx context.Context) ([]domain.Site, error) {
+	return s.repo.ListSites(ctx)
+}
+
+func (s *Service) UpsertSite(ctx context.Context, in UpsertSiteInput) (domain.Site, error) {
+	code := strings.TrimSpace(in.SiteCode)
+	name := strings.TrimSpace(in.Name)
+	if code == "" || name == "" {
+		return domain.Site{}, fmt.Errorf("%w: site_code and name are required", domain.ErrInvalidInput)
+	}
+	env := in.Environment
+	if env == "" {
+		env = domain.SiteEnvSimulation
+	}
+	mode := in.Mode
+	if mode == "" {
+		mode = domain.SiteModeSimulation
+	}
+	status := strings.TrimSpace(in.Status)
+	if status == "" {
+		status = "ACTIVE"
+	}
+	return s.repo.UpsertSite(ctx, domain.Site{
+		ID:             uuid.New(),
+		ExternalSiteID: in.ExternalSiteID,
+		SiteCode:       code,
+		Name:           name,
+		Environment:    env,
+		Mode:           mode,
+		Status:         status,
+	})
+}
+
+func (s *Service) DeleteSite(ctx context.Context, siteID uuid.UUID) error {
+	return s.repo.DeleteSite(ctx, siteID)
+}
+
+type UpsertAreaInput struct {
+	Code             string               `json:"code" binding:"required"`
+	Name             string               `json:"name" binding:"required"`
+	AreaType         domain.AreaType      `json:"area_type" binding:"required"`
+	DispatchOwner    domain.DispatchOwner `json:"dispatch_owner"`
+	WorkflowStrategy *string              `json:"workflow_strategy,omitempty"`
+	Attributes       json.RawMessage      `json:"attributes,omitempty" swaggertype:"object"`
+}
+
+func (s *Service) ListOperationalAreas(ctx context.Context, siteID uuid.UUID) ([]domain.OperationalArea, error) {
+	return s.repo.ListOperationalAreas(ctx, siteID)
+}
+
+func (s *Service) UpsertOperationalArea(ctx context.Context, siteID uuid.UUID, in UpsertAreaInput) (domain.OperationalArea, error) {
+	code := strings.TrimSpace(in.Code)
+	name := strings.TrimSpace(in.Name)
+	if code == "" || name == "" {
+		return domain.OperationalArea{}, fmt.Errorf("%w: area code and name are required", domain.ErrInvalidInput)
+	}
+	owner := in.DispatchOwner
+	if owner == "" {
+		owner = domain.DispatchOwnerWCS
+	}
+	return s.repo.UpsertOperationalArea(ctx, domain.OperationalArea{
+		ID:               uuid.New(),
+		SiteID:           siteID,
+		Code:             code,
+		Name:             name,
+		AreaType:         in.AreaType,
+		DispatchOwner:    owner,
+		WorkflowStrategy: in.WorkflowStrategy,
+		Attributes:       in.Attributes,
+	})
+}
+
+func (s *Service) DeleteOperationalArea(ctx context.Context, siteID, areaID uuid.UUID) error {
+	return s.repo.DeleteOperationalArea(ctx, siteID, areaID)
+}
+
+// -----------------------------------------------------------------------------
+// MAP VERSIONS, VALIDATE, PUBLISH & SNAPSHOT
+// -----------------------------------------------------------------------------
+
+func (s *Service) ListMapVersions(ctx context.Context, siteID uuid.UUID) ([]domain.MapVersion, error) {
+	return s.repo.ListMapVersionsBySite(ctx, siteID)
+}
+
+func (s *Service) CreateDraftMapVersion(ctx context.Context, siteID uuid.UUID) (domain.MapVersion, error) {
+	var created domain.MapVersion
+	err := s.txMgr.WithTx(ctx, func(txCtx context.Context) error {
+		if _, err := s.repo.GetSiteByID(txCtx, siteID); err != nil {
+			return err
+		}
+		maxRev, err := s.repo.GetMaxMapRevision(txCtx, siteID)
+		if err != nil {
+			return err
+		}
+		mv, err := s.repo.CreateMapVersion(txCtx, domain.MapVersion{
+			ID:       uuid.New(),
+			SiteID:   siteID,
+			Revision: maxRev + 1,
+			Status:   domain.MapVersionDraft,
+		})
+		if err != nil {
+			return err
+		}
+		created = mv
+		return nil
+	})
+	return created, err
+}
+
+type MapSnapshot struct {
+	Site          domain.Site                 `json:"site"`
+	Version       domain.MapVersion           `json:"version"`
+	Areas         []domain.OperationalArea    `json:"areas"`
+	SubMaps       []domain.SubMap             `json:"sub_maps"`
+	Nodes         []domain.Node               `json:"nodes"`
+	Edges         []domain.Edge               `json:"edges"`
+	Stations      []domain.Station            `json:"stations"`
+	TopologyLinks []domain.TopologyLink       `json:"topology_links"`
+	TrafficZones  []domain.TrafficZone        `json:"traffic_zones"`
+	Bindings      []domain.LocationBinding    `json:"bindings"`
+	AccessPoints  []domain.BindingAccessPoint `json:"access_points"`
+}
+
+func (s *Service) GetVersionSnapshot(ctx context.Context, versionID uuid.UUID) (MapSnapshot, error) {
+	mv, err := s.repo.GetMapVersionByID(ctx, versionID)
+	if err != nil {
+		return MapSnapshot{}, err
+	}
+	site, err := s.repo.GetSiteByID(ctx, mv.SiteID)
+	if err != nil {
+		return MapSnapshot{}, err
+	}
+	areas, err := s.repo.ListOperationalAreas(ctx, mv.SiteID)
+	if err != nil {
+		return MapSnapshot{}, err
+	}
+	subMaps, err := s.repo.ListSubMapsByVersion(ctx, versionID)
+	if err != nil {
+		return MapSnapshot{}, err
+	}
+	nodes, err := s.repo.ListNodesByVersion(ctx, versionID)
+	if err != nil {
+		return MapSnapshot{}, err
+	}
+	edges, err := s.repo.ListEdgesByVersion(ctx, versionID)
+	if err != nil {
+		return MapSnapshot{}, err
+	}
+	stations, err := s.repo.ListStationsByVersion(ctx, versionID)
+	if err != nil {
+		return MapSnapshot{}, err
+	}
+	links, err := s.repo.ListTopologyLinksByVersion(ctx, versionID)
+	if err != nil {
+		return MapSnapshot{}, err
+	}
+	zones, err := s.repo.ListTrafficZonesByVersion(ctx, versionID)
+	if err != nil {
+		return MapSnapshot{}, err
+	}
+	bindings, err := s.repo.ListLocationBindingsByVersion(ctx, versionID)
+	if err != nil {
+		return MapSnapshot{}, err
+	}
+	aps, err := s.repo.ListBindingAccessPointsByVersion(ctx, versionID)
+	if err != nil {
+		return MapSnapshot{}, err
+	}
+	return MapSnapshot{
+		Site:          site,
+		Version:       mv,
+		Areas:         areas,
+		SubMaps:       subMaps,
+		Nodes:         nodes,
+		Edges:         edges,
+		Stations:      stations,
+		TopologyLinks: links,
+		TrafficZones:  zones,
+		Bindings:      bindings,
+		AccessPoints:  aps,
+	}, nil
+}
+
+type ValidationReport struct {
+	Ready    bool           `json:"ready"`
+	Errors   []string       `json:"errors"`
+	Warnings []string       `json:"warnings"`
+	Summary  map[string]int `json:"summary"`
+}
+
+func (s *Service) ValidateMapVersion(ctx context.Context, versionID uuid.UUID) (ValidationReport, error) {
+	snap, err := s.GetVersionSnapshot(ctx, versionID)
+	if err != nil {
+		return ValidationReport{}, err
+	}
+	report := ValidationReport{
+		Ready:    true,
+		Errors:   []string{},
+		Warnings: []string{},
+		Summary: map[string]int{
+			"sub_maps":  len(snap.SubMaps),
+			"nodes":     len(snap.Nodes),
+			"edges":     len(snap.Edges),
+			"stations":  len(snap.Stations),
+			"bindings":  len(snap.Bindings),
+			"links":     len(snap.TopologyLinks),
+			"storage":   0,
+			"buffer":    0,
+			"handoff":   0,
+			"floor":     0,
+			"unpaired":  0,
+		},
+	}
+
+	if len(snap.SubMaps) == 0 {
+		report.Errors = append(report.Errors, "Chưa có lớp/tầng bản đồ (sub_maps) nào.")
+	}
+	if len(snap.Bindings) == 0 {
+		report.Errors = append(report.Errors, "Chưa có ô vị trí (location_bindings) nào.")
+	}
+
+	apByBinding := make(map[uuid.UUID]int, len(snap.AccessPoints))
+	for _, ap := range snap.AccessPoints {
+		apByBinding[ap.BindingID]++
+	}
+
+	for _, b := range snap.Bindings {
+		switch b.LocationType {
+		case domain.LocationTypeStorage:
+			report.Summary["storage"]++
+		case domain.LocationTypeBuffer:
+			report.Summary["buffer"]++
+		case domain.LocationTypeHandoff:
+			report.Summary["handoff"]++
+		case domain.LocationTypeFloor:
+			report.Summary["floor"]++
+		}
+		if b.ExternalLocationID == nil {
+			report.Summary["unpaired"]++
+		}
+		if apByBinding[b.ID] == 0 {
+			report.Errors = append(report.Errors, fmt.Sprintf("Ô %s chưa có điểm tiếp cận (binding_access_points).", b.LocationCode))
+		}
+	}
+
+	if report.Summary["unpaired"] > 0 {
+		report.Warnings = append(report.Warnings, fmt.Sprintf("Có %d ô chưa ghép ID từ WMS (chạy độc lập WCS/SIM bình thường).", report.Summary["unpaired"]))
+	}
+
+	report.Ready = len(report.Errors) == 0
+	return report, nil
+}
+
+func (s *Service) PublishMapVersion(ctx context.Context, siteID, versionID uuid.UUID) (domain.MapVersion, ValidationReport, error) {
+	report, err := s.ValidateMapVersion(ctx, versionID)
+	if err != nil {
+		return domain.MapVersion{}, ValidationReport{}, err
+	}
+	if !report.Ready {
+		return domain.MapVersion{}, report, fmt.Errorf("%w: map version validation failed", domain.ErrInvalidInput)
+	}
+
+	var published domain.MapVersion
+	err = s.txMgr.WithTx(ctx, func(txCtx context.Context) error {
+		mv, err := s.repo.GetMapVersionByID(txCtx, versionID)
+		if err != nil {
+			return err
+		}
+		if mv.SiteID != siteID {
+			return fmt.Errorf("%w: map version does not belong to site", domain.ErrInvalidInput)
+		}
+		if err := s.repo.RetirePublishedMapVersions(txCtx, siteID); err != nil {
+			return err
+		}
+		p, err := s.repo.MarkMapVersionPublished(txCtx, siteID, versionID)
+		if err != nil {
+			return err
+		}
+		published = p
+		return nil
+	})
+	return published, report, err
+}
+
+// -----------------------------------------------------------------------------
+// SUB MAPS & ATOMIC FLOOR LAYOUT SAVE
+// -----------------------------------------------------------------------------
+
+type UpsertSubMapInput struct {
+	AreaID           uuid.UUID               `json:"area_id" binding:"required"`
+	Code             string                  `json:"code" binding:"required"`
+	FloorNo          int                     `json:"floor_no"`
+	CoordinateSystem domain.CoordinateSystem `json:"coordinate_system"`
+	WidthMM          int                     `json:"width_mm"`
+	HeightMM         int                     `json:"height_mm"`
+	OriginXMM        int                     `json:"origin_x_mm"`
+	OriginYMM        int                     `json:"origin_y_mm"`
+	BackgroundURL    *string                 `json:"background_url,omitempty"`
+	Attributes       json.RawMessage         `json:"attributes,omitempty" swaggertype:"object"`
+}
+
+func (s *Service) UpsertSubMap(ctx context.Context, versionID uuid.UUID, in UpsertSubMapInput) (domain.SubMap, error) {
+	mv, err := s.repo.GetMapVersionByID(ctx, versionID)
+	if err != nil {
+		return domain.SubMap{}, err
+	}
+	if mv.Status != domain.MapVersionDraft {
+		return domain.SubMap{}, fmt.Errorf("%w: only DRAFT map version can be modified", domain.ErrConflict)
+	}
+	coord := in.CoordinateSystem
+	if coord == "" {
+		coord = domain.CoordGridMM
+	}
+	floorNo := in.FloorNo
+	if floorNo <= 0 {
+		floorNo = 1
+	}
+	return s.repo.UpsertSubMap(ctx, domain.SubMap{
+		ID:               uuid.New(),
+		SiteID:           mv.SiteID,
+		AreaID:           in.AreaID,
+		MapVersionID:     versionID,
+		Code:             strings.TrimSpace(in.Code),
+		FloorNo:          floorNo,
+		CoordinateSystem: coord,
+		WidthMM:          in.WidthMM,
+		HeightMM:         in.HeightMM,
+		OriginXMM:        in.OriginXMM,
+		OriginYMM:        in.OriginYMM,
+		BackgroundURL:    in.BackgroundURL,
+		Attributes:       in.Attributes,
+		IsActive:         true,
+	})
+}
+
+func (s *Service) DeleteSubMap(ctx context.Context, subMapID uuid.UUID) error {
+	sm, err := s.repo.GetSubMapByID(ctx, subMapID)
+	if err != nil {
+		return err
+	}
+	mv, err := s.repo.GetMapVersionByID(ctx, sm.MapVersionID)
+	if err != nil {
+		return err
+	}
+	if mv.Status != domain.MapVersionDraft {
+		return fmt.Errorf("%w: only DRAFT map version can be modified", domain.ErrConflict)
+	}
+	return s.txMgr.WithTx(ctx, func(txCtx context.Context) error {
+		if err := s.repo.DeleteLocationBindingsBySubMap(txCtx, subMapID); err != nil {
+			return err
+		}
+		if err := s.repo.DeleteStationsBySubMap(txCtx, subMapID); err != nil {
+			return err
+		}
+		return s.repo.DeleteSubMap(txCtx, subMapID)
+	})
+}
+
+type LayoutNodeInput struct {
+	Code                 string          `json:"code" binding:"required"`
+	X                    int             `json:"x"`
+	Y                    int             `json:"y"`
+	Z                    int             `json:"z"`
+	HeadingDeg           int16           `json:"heading_deg"`
+	PointType            string          `json:"point_type" binding:"required"`
+	RequiredCapabilities []string        `json:"required_capabilities,omitempty"`
+	Attributes           json.RawMessage `json:"attributes,omitempty" swaggertype:"object"`
+	IsEnabled            *bool           `json:"is_enabled,omitempty"`
+}
+
+type LayoutEdgeInput struct {
+	FromNodeCode         string          `json:"from_node_code" binding:"required"`
+	ToNodeCode           string          `json:"to_node_code" binding:"required"`
+	EdgeType             string          `json:"edge_type"`
+	DistanceMM           int             `json:"distance_mm"`
+	CostWeight           int             `json:"cost_weight"`
+	MaxVelocityMMS       *int            `json:"max_velocity_mms,omitempty"`
+	LimitWeightKG        *float64        `json:"limit_weight_kg,omitempty"`
+	RequiredCapabilities []string        `json:"required_capabilities,omitempty"`
+	Attributes           json.RawMessage `json:"attributes,omitempty" swaggertype:"object"`
+}
+
+type LayoutStationInput struct {
+	Code        string          `json:"code" binding:"required"`
+	NodeCode    string          `json:"node_code,omitempty"`
+	StationType string          `json:"station_type" binding:"required"`
+	CarryMode   string          `json:"carry_mode"`
+	Capacity    int             `json:"capacity"`
+	Attributes  json.RawMessage `json:"attributes,omitempty" swaggertype:"object"`
+}
+
+type LayoutBindingInput struct {
+	LocationCode    string              `json:"location_code" binding:"required"`
+	LocationType    domain.LocationType `json:"location_type" binding:"required"`
+	BindingType     domain.BindingType  `json:"binding_type" binding:"required"`
+	PhysicalSlotRef string              `json:"physical_slot_ref" binding:"required"`
+	AccessNodeCode  string              `json:"access_node_code,omitempty"`
+	StationCode     string              `json:"station_code,omitempty"`
+	LaneCode        *string             `json:"lane_code,omitempty"`
+	DepthIndex      int16               `json:"depth_index"`
+	DeviceAddress   json.RawMessage     `json:"device_address,omitempty" swaggertype:"object"`
+	MaxWeightKG     *float64            `json:"max_weight_kg,omitempty"`
+}
+
+type SaveSubMapLayoutInput struct {
+	Nodes    []LayoutNodeInput    `json:"nodes"`
+	Edges    []LayoutEdgeInput    `json:"edges"`
+	Stations []LayoutStationInput `json:"stations"`
+	Bindings []LayoutBindingInput `json:"bindings"`
+}
+
+func (s *Service) SaveSubMapLayout(ctx context.Context, subMapID uuid.UUID, in SaveSubMapLayoutInput) error {
+	sm, err := s.repo.GetSubMapByID(ctx, subMapID)
+	if err != nil {
+		return err
+	}
+	mv, err := s.repo.GetMapVersionByID(ctx, sm.MapVersionID)
+	if err != nil {
+		return err
+	}
+	if mv.Status != domain.MapVersionDraft {
+		return fmt.Errorf("%w: only DRAFT map version can be modified", domain.ErrConflict)
+	}
+
+	return s.txMgr.WithTx(ctx, func(txCtx context.Context) error {
+		// Replace floor contents cleanly in FK order
+		if err := s.repo.DeleteLocationBindingsBySubMap(txCtx, subMapID); err != nil {
+			return err
+		}
+		if err := s.repo.DeleteBindingAccessPointsBySubMap(txCtx, subMapID); err != nil {
+			return err
+		}
+		if err := s.repo.DeleteStationsBySubMap(txCtx, subMapID); err != nil {
+			return err
+		}
+		if err := s.repo.DeleteEdgesBySubMap(txCtx, subMapID); err != nil {
+			return err
+		}
+		if err := s.repo.DeleteNodesBySubMap(txCtx, subMapID); err != nil {
+			return err
+		}
+
+		nodeByCode := make(map[string]domain.Node, len(in.Nodes))
+		for _, n := range in.Nodes {
+			enabled := true
+			if n.IsEnabled != nil {
+				enabled = *n.IsEnabled
+			}
+			saved, err := s.repo.UpsertNode(txCtx, domain.Node{
+				ID:                   uuid.New(),
+				SubMapID:             subMapID,
+				Code:                 strings.TrimSpace(n.Code),
+				X:                    n.X,
+				Y:                    n.Y,
+				Z:                    n.Z,
+				HeadingDeg:           n.HeadingDeg,
+				PointType:            n.PointType,
+				RequiredCapabilities: n.RequiredCapabilities,
+				Attributes:           n.Attributes,
+				IsEnabled:            enabled,
+			})
+			if err != nil {
+				return err
+			}
+			nodeByCode[saved.Code] = saved
+		}
+
+		for _, e := range in.Edges {
+			fromN, ok1 := nodeByCode[e.FromNodeCode]
+			toN, ok2 := nodeByCode[e.ToNodeCode]
+			if !ok1 || !ok2 {
+				return fmt.Errorf("%w: edge references unknown node (%s -> %s)", domain.ErrInvalidInput, e.FromNodeCode, e.ToNodeCode)
+			}
+			edgeType := e.EdgeType
+			if edgeType == "" {
+				edgeType = "LINE"
+			}
+			dist := e.DistanceMM
+			if dist <= 0 {
+				dx := float64(toN.X - fromN.X)
+				dy := float64(toN.Y - fromN.Y)
+				dist = int(math.Round(math.Hypot(dx, dy)))
+				if dist <= 0 {
+					dist = 1000
+				}
+			}
+			cost := e.CostWeight
+			if cost <= 0 {
+				cost = 100
+			}
+			if _, err := s.repo.UpsertEdge(txCtx, domain.Edge{
+				ID:                   uuid.New(),
+				SubMapID:             subMapID,
+				FromNodeID:           fromN.ID,
+				ToNodeID:             toN.ID,
+				EdgeType:             edgeType,
+				DistanceMM:           dist,
+				CostWeight:           cost,
+				MaxVelocityMMS:       e.MaxVelocityMMS,
+				LimitWeightKG:        e.LimitWeightKG,
+				RequiredCapabilities: e.RequiredCapabilities,
+				Attributes:           e.Attributes,
+				IsEnabled:            true,
+			}); err != nil {
+				return err
+			}
+		}
+
+		stationByCode := make(map[string]domain.Station, len(in.Stations))
+		for _, st := range in.Stations {
+			var nodeIDPtr *uuid.UUID
+			if st.NodeCode != "" {
+				if n, ok := nodeByCode[st.NodeCode]; ok {
+					id := n.ID
+					nodeIDPtr = &id
+				}
+			}
+			carry := st.CarryMode
+			if carry == "" {
+				carry = "CARRY_LOAD"
+			}
+			capVal := st.Capacity
+			if capVal <= 0 {
+				capVal = 1
+			}
+			smID := subMapID
+			saved, err := s.repo.UpsertStation(txCtx, domain.Station{
+				ID:           uuid.New(),
+				SiteID:       sm.SiteID,
+				AreaID:       sm.AreaID,
+				MapVersionID: sm.MapVersionID,
+				SubMapID:     &smID,
+				NodeID:       nodeIDPtr,
+				Code:         strings.TrimSpace(st.Code),
+				StationType:  st.StationType,
+				CarryMode:    carry,
+				Capacity:     capVal,
+				Attributes:   st.Attributes,
+				Status:       "ACTIVE",
+			})
+			if err != nil {
+				return err
+			}
+			stationByCode[saved.Code] = saved
+		}
+
+		for _, b := range in.Bindings {
+			depth := b.DepthIndex
+			if depth <= 0 {
+				depth = 1
+			}
+			savedB, err := s.repo.UpsertLocationBinding(txCtx, domain.LocationBinding{
+				ID:              uuid.New(),
+				SiteID:          sm.SiteID,
+				MapVersionID:    sm.MapVersionID,
+				LocationCode:    strings.TrimSpace(b.LocationCode),
+				LocationType:    b.LocationType,
+				BindingType:     b.BindingType,
+				PhysicalSlotRef: strings.TrimSpace(b.PhysicalSlotRef),
+				AreaID:          sm.AreaID,
+				LaneCode:        b.LaneCode,
+				DepthIndex:      depth,
+				DeviceAddress:   b.DeviceAddress,
+				MaxWeightKG:     b.MaxWeightKG,
+				IsEnabled:       true,
+			})
+			if err != nil {
+				return err
+			}
+
+			var accessNodeID *uuid.UUID
+			if b.AccessNodeCode != "" {
+				if n, ok := nodeByCode[b.AccessNodeCode]; ok {
+					id := n.ID
+					accessNodeID = &id
+				}
+			}
+			var stationID *uuid.UUID
+			if b.StationCode != "" {
+				if st, ok := stationByCode[b.StationCode]; ok {
+					id := st.ID
+					stationID = &id
+				}
+			}
+			if accessNodeID == nil && stationID == nil {
+				return fmt.Errorf("%w: binding %s requires access_node_code or station_code", domain.ErrInvalidInput, b.LocationCode)
+			}
+			smID := subMapID
+			if _, err := s.repo.InsertBindingAccessPoint(txCtx, domain.BindingAccessPoint{
+				ID:           uuid.New(),
+				BindingID:    savedB.ID,
+				SubMapID:     &smID,
+				AccessNodeID: accessNodeID,
+				StationID:    stationID,
+				Operation:    "BOTH",
+				Priority:     1,
+				IsEnabled:    true,
+			}); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	})
+}
+
+// -----------------------------------------------------------------------------
+// TOPOLOGY LINKS
+// -----------------------------------------------------------------------------
+
+type UpsertTopologyLinkInput struct {
+	FromStationID uuid.UUID `json:"from_station_id" binding:"required"`
+	ToStationID   uuid.UUID `json:"to_station_id" binding:"required"`
+	LinkType      string    `json:"link_type" binding:"required"`
+	TravelCostMS  int       `json:"travel_cost_ms"`
+	Bidirectional *bool     `json:"bidirectional,omitempty"`
+}
+
+func (s *Service) UpsertTopologyLink(ctx context.Context, versionID uuid.UUID, in UpsertTopologyLinkInput) (domain.TopologyLink, error) {
+	mv, err := s.repo.GetMapVersionByID(ctx, versionID)
+	if err != nil {
+		return domain.TopologyLink{}, err
+	}
+	if mv.Status != domain.MapVersionDraft {
+		return domain.TopologyLink{}, fmt.Errorf("%w: only DRAFT map version can be modified", domain.ErrConflict)
+	}
+	bi := true
+	if in.Bidirectional != nil {
+		bi = *in.Bidirectional
+	}
+	cost := in.TravelCostMS
+	if cost <= 0 {
+		cost = 5000
+	}
+	return s.repo.UpsertTopologyLink(ctx, domain.TopologyLink{
+		ID:            uuid.New(),
+		MapVersionID:  versionID,
+		FromStationID: in.FromStationID,
+		ToStationID:   in.ToStationID,
+		LinkType:      in.LinkType,
+		TravelCostMS:  cost,
+		Bidirectional: bi,
+		IsEnabled:     true,
+	})
+}
+
+func (s *Service) DeleteTopologyLink(ctx context.Context, linkID uuid.UUID) error {
+	return s.repo.DeleteTopologyLink(ctx, linkID)
+}
+
+// -----------------------------------------------------------------------------
+// EXPORT LOCATIONS FOR WMS
+// -----------------------------------------------------------------------------
+
+type ExportLocationItem struct {
+	LocationCode    string              `json:"location_code"`
+	LocationType    domain.LocationType `json:"location_type"`
+	BindingType     domain.BindingType  `json:"binding_type"`
+	PhysicalSlotRef string              `json:"physical_slot_ref"`
+	LaneCode        *string             `json:"lane_code,omitempty"`
+	DepthIndex      int16               `json:"depth_index"`
+	DeviceAddress   json.RawMessage     `json:"device_address" swaggertype:"object"`
+	IsEnabled       bool                `json:"is_enabled"`
+}
+
+type ExportLocationsResult struct {
+	SiteCode    string               `json:"site_code"`
+	MapRevision int64                `json:"map_revision"`
+	Total       int                  `json:"total"`
+	Locations   []ExportLocationItem `json:"locations"`
+}
+
+func (s *Service) ExportLocations(ctx context.Context, siteID uuid.UUID, versionID *uuid.UUID) (ExportLocationsResult, error) {
+	site, err := s.repo.GetSiteByID(ctx, siteID)
+	if err != nil {
+		return ExportLocationsResult{}, err
+	}
+	var mv domain.MapVersion
+	if versionID != nil {
+		mv, err = s.repo.GetMapVersionByID(ctx, *versionID)
+	} else {
+		mv, err = s.repo.GetPublishedMapVersion(ctx, siteID)
+	}
+	if err != nil {
+		return ExportLocationsResult{}, err
+	}
+	bindings, err := s.repo.ListLocationBindingsByVersion(ctx, mv.ID)
+	if err != nil {
+		return ExportLocationsResult{}, err
+	}
+	items := make([]ExportLocationItem, 0, len(bindings))
+	for _, b := range bindings {
+		items = append(items, ExportLocationItem{
+			LocationCode:    b.LocationCode,
+			LocationType:    b.LocationType,
+			BindingType:     b.BindingType,
+			PhysicalSlotRef: b.PhysicalSlotRef,
+			LaneCode:        b.LaneCode,
+			DepthIndex:      b.DepthIndex,
+			DeviceAddress:   b.DeviceAddress,
+			IsEnabled:       b.IsEnabled,
+		})
+	}
+	return ExportLocationsResult{
+		SiteCode:    site.SiteCode,
+		MapRevision: mv.Revision,
+		Total:       len(items),
+		Locations:   items,
+	}, nil
+}
+
+// -----------------------------------------------------------------------------
+// QUICK TEMPLATE SEED: STEEL PLATE TOWER M1 (10 TOP-DOWN GRID LAYERS + FLOOR)
+// -----------------------------------------------------------------------------
+
+func (s *Service) SeedSteelPlateM1Template(ctx context.Context, versionID uuid.UUID) (MapSnapshot, error) {
+	mv, err := s.repo.GetMapVersionByID(ctx, versionID)
+	if err != nil {
+		return MapSnapshot{}, err
+	}
+	if mv.Status != domain.MapVersionDraft {
+		return MapSnapshot{}, fmt.Errorf("%w: only DRAFT map version can be seeded", domain.ErrConflict)
+	}
+
+	err = s.txMgr.WithTx(ctx, func(txCtx context.Context) error {
+		strat := "tower_m1_v1"
+		towerArea, err := s.repo.UpsertOperationalArea(txCtx, domain.OperationalArea{
+			ID:               uuid.New(),
+			SiteID:           mv.SiteID,
+			Code:             "TOWER-M1",
+			Name:             "Tháp Thép Tấm M1 (Double-Deep 10 tầng)",
+			AreaType:         domain.AreaTypeDirectStorage,
+			DispatchOwner:    domain.DispatchOwnerWCS,
+			WorkflowStrategy: &strat,
+		})
+		if err != nil {
+			return err
+		}
+
+		// Create 10 top-down GRID_MM layers (Floor 1 also includes Buffer, Handoff & Floor staging slots)
+		lifterStations := make([]domain.Station, 0, 10)
+		for level := 1; level <= 10; level++ {
+			smCode := fmt.Sprintf("M1-L%02d", level)
+			attrs := fmt.Sprintf(`{"cols":9,"rows":5,"cell_mm":1200,"label":"Tầng %02d · Tháp M1%s"}`,
+				level, func() string {
+					if level == 1 {
+						return " + Mặt sàn & Cổng"
+					}
+					return ""
+				}())
+
+			sm, err := s.repo.UpsertSubMap(txCtx, domain.SubMap{
+				ID:               uuid.New(),
+				SiteID:           mv.SiteID,
+				AreaID:           towerArea.ID,
+				MapVersionID:     versionID,
+				Code:             smCode,
+				FloorNo:          level,
+				CoordinateSystem: domain.CoordGridMM,
+				WidthMM:          10800,
+				HeightMM:         6000,
+				Attributes:       json.RawMessage(attrs),
+				IsActive:         true,
+			})
+			if err != nil {
+				return err
+			}
+
+			// Clean existing layer data if re-seeding
+			_ = s.repo.DeleteLocationBindingsBySubMap(txCtx, sm.ID)
+			_ = s.repo.DeleteBindingAccessPointsBySubMap(txCtx, sm.ID)
+			_ = s.repo.DeleteStationsBySubMap(txCtx, sm.ID)
+			_ = s.repo.DeleteEdgesBySubMap(txCtx, sm.ID)
+			_ = s.repo.DeleteNodesBySubMap(txCtx, sm.ID)
+
+			zMM := (level - 1) * 1000
+			// Center Lifter shaft at col=2, row=1 (x=2400, y=1200)
+			lifterNode, err := s.repo.UpsertNode(txCtx, domain.Node{
+				ID:        uuid.New(),
+				SubMapID:  sm.ID,
+				Code:      fmt.Sprintf("L%02d-LIFTER", level),
+				X:         2400,
+				Y:         1200,
+				Z:         zMM,
+				PointType: "TRANSFER",
+				IsEnabled: true,
+			})
+			if err != nil {
+				return err
+			}
+			smID := sm.ID
+			lnID := lifterNode.ID
+			lifterSt, err := s.repo.UpsertStation(txCtx, domain.Station{
+				ID:           uuid.New(),
+				SiteID:       mv.SiteID,
+				AreaID:       towerArea.ID,
+				MapVersionID: versionID,
+				SubMapID:     &smID,
+				NodeID:       &lnID,
+				Code:         fmt.Sprintf("ST-M1-LIFTER-L%02d", level),
+				StationType:  "ELEVATOR_PORT",
+				CarryMode:    "CARRY_LOAD",
+				Capacity:     1,
+				Status:       "ACTIVE",
+			})
+			if err != nil {
+				return err
+			}
+			lifterStations = append(lifterStations, lifterSt)
+
+			// 4 Double-deep storage slots: Side A (cols 1=D1, 0=D2) and Side B (cols 3=D1, 4=D2) at row=1
+			slots := []struct {
+				side  string
+				depth int16
+				x     int
+			}{
+				{"A", 2, 0},
+				{"A", 1, 1200},
+				{"B", 1, 3600},
+				{"B", 2, 4800},
+			}
+			for _, sl := range slots {
+				locCode := fmt.Sprintf("M1-%s-L%02d-D%d", sl.side, level, sl.depth)
+				lane := fmt.Sprintf("M1-%s-L%02d", sl.side, level)
+				phys := fmt.Sprintf("M1:%s:L%02d:D%d", sl.side, level, sl.depth)
+				addr := fmt.Sprintf(`{"tower":"M1","side":"%s","level":%d,"depth":%d}`, sl.side, level, sl.depth)
+
+				slotNode, err := s.repo.UpsertNode(txCtx, domain.Node{
+					ID:        uuid.New(),
+					SubMapID:  sm.ID,
+					Code:      locCode,
+					X:         sl.x,
+					Y:         1200,
+					Z:         zMM,
+					PointType: "STORAGE",
+					IsEnabled: true,
+				})
+				if err != nil {
+					return err
+				}
+				b, err := s.repo.UpsertLocationBinding(txCtx, domain.LocationBinding{
+					ID:              uuid.New(),
+					SiteID:          mv.SiteID,
+					MapVersionID:    versionID,
+					LocationCode:    locCode,
+					LocationType:    domain.LocationTypeStorage,
+					BindingType:     domain.BindingLaneSlot,
+					PhysicalSlotRef: phys,
+					AreaID:          towerArea.ID,
+					LaneCode:        &lane,
+					DepthIndex:      sl.depth,
+					DeviceAddress:   json.RawMessage(addr),
+					IsEnabled:       true,
+				})
+				if err != nil {
+					return err
+				}
+				snID := slotNode.ID
+				stID := lifterSt.ID
+				if _, err := s.repo.InsertBindingAccessPoint(txCtx, domain.BindingAccessPoint{
+					ID:           uuid.New(),
+					BindingID:    b.ID,
+					SubMapID:     &smID,
+					AccessNodeID: &snID,
+					StationID:    &stID,
+					Operation:    "BOTH",
+					Priority:     1,
+					IsEnabled:    true,
+				}); err != nil {
+					return err
+				}
+			}
+
+			// Floor 1 extras: Buffer (col=2,row=0), Handoff port (col=2,row=2), AMR route + 4 Floor staging slots
+			if level == 1 {
+				bufNode, err := s.repo.UpsertNode(txCtx, domain.Node{
+					ID: uuid.New(), SubMapID: sm.ID, Code: "M1-BUFFER-01", X: 2400, Y: 0, Z: 0, PointType: "WAIT", IsEnabled: true,
+				})
+				if err != nil {
+					return err
+				}
+				bnID := bufNode.ID
+				bufSt, err := s.repo.UpsertStation(txCtx, domain.Station{
+					ID: uuid.New(), SiteID: mv.SiteID, AreaID: towerArea.ID, MapVersionID: versionID, SubMapID: &smID, NodeID: &bnID,
+					Code: "ST-M1-BUFFER-01", StationType: "BUFFER", CarryMode: "CARRY_LOAD", Capacity: 1, Status: "ACTIVE",
+				})
+				if err != nil {
+					return err
+				}
+				bufB, err := s.repo.UpsertLocationBinding(txCtx, domain.LocationBinding{
+					ID: uuid.New(), SiteID: mv.SiteID, MapVersionID: versionID, LocationCode: "M1-BUFFER-01",
+					LocationType: domain.LocationTypeBuffer, BindingType: domain.BindingStation, PhysicalSlotRef: "M1:BUF:01",
+					AreaID: towerArea.ID, DepthIndex: 1, DeviceAddress: json.RawMessage(`{"tower":"M1","slot":"BUFFER_01"}`), IsEnabled: true,
+				})
+				if err != nil {
+					return err
+				}
+				bstID := bufSt.ID
+				if _, err := s.repo.InsertBindingAccessPoint(txCtx, domain.BindingAccessPoint{
+					ID: uuid.New(), BindingID: bufB.ID, SubMapID: &smID, AccessNodeID: &bnID, StationID: &bstID, Operation: "BOTH", Priority: 1, IsEnabled: true,
+				}); err != nil {
+					return err
+				}
+
+				outNode, err := s.repo.UpsertNode(txCtx, domain.Node{
+					ID: uuid.New(), SubMapID: sm.ID, Code: "M1-HANDOFF-01", X: 2400, Y: 2400, Z: 0, PointType: "HANDOFF", IsEnabled: true,
+				})
+				if err != nil {
+					return err
+				}
+				onID := outNode.ID
+				outSt, err := s.repo.UpsertStation(txCtx, domain.Station{
+					ID: uuid.New(), SiteID: mv.SiteID, AreaID: towerArea.ID, MapVersionID: versionID, SubMapID: &smID, NodeID: &onID,
+					Code: "ST-M1-HANDOFF-01", StationType: "HANDOFF", CarryMode: "CARRY_LOAD", Capacity: 1, Status: "ACTIVE",
+				})
+				if err != nil {
+					return err
+				}
+				outB, err := s.repo.UpsertLocationBinding(txCtx, domain.LocationBinding{
+					ID: uuid.New(), SiteID: mv.SiteID, MapVersionID: versionID, LocationCode: "M1-HANDOFF-01",
+					LocationType: domain.LocationTypeHandoff, BindingType: domain.BindingStation, PhysicalSlotRef: "M1:OUT:01",
+					AreaID: towerArea.ID, DepthIndex: 1, DeviceAddress: json.RawMessage(`{"tower":"M1","slot":"HANDOFF_01"}`), IsEnabled: true,
+				})
+				if err != nil {
+					return err
+				}
+				ostID := outSt.ID
+				if _, err := s.repo.InsertBindingAccessPoint(txCtx, domain.BindingAccessPoint{
+					ID: uuid.New(), BindingID: outB.ID, SubMapID: &smID, AccessNodeID: &onID, StationID: &ostID, Operation: "BOTH", Priority: 1, IsEnabled: true,
+				}); err != nil {
+					return err
+				}
+
+				// Route corridor from Handoff -> Floor staging slots (cols 3..6, row 2 -> floor slots at cols 6..7, rows 1..3)
+				prevNode := outNode
+				var junctionNode domain.Node
+				for col := 3; col <= 5; col++ {
+					rn, err := s.repo.UpsertNode(txCtx, domain.Node{
+						ID: uuid.New(), SubMapID: sm.ID, Code: fmt.Sprintf("R-01-%02d", col), X: col * 1200, Y: 2400, Z: 0, PointType: "ROUTE", IsEnabled: true,
+					})
+					if err != nil {
+						return err
+					}
+					if _, err := s.repo.UpsertEdge(txCtx, domain.Edge{
+						ID: uuid.New(), SubMapID: sm.ID, FromNodeID: prevNode.ID, ToNodeID: rn.ID, EdgeType: "LINE", DistanceMM: 1200, CostWeight: 100, IsEnabled: true,
+					}); err != nil {
+						return err
+					}
+					prevNode = rn
+					if col == 5 {
+						junctionNode = rn
+					}
+				}
+
+				floorSlots := []struct {
+					code string
+					x, y int
+				}{
+					{"F-A-01", 7200, 1200},
+					{"F-A-02", 7200, 2400},
+					{"F-A-03", 7200, 3600},
+					{"F-A-04", 8400, 2400},
+				}
+				for _, fs := range floorSlots {
+					fn, err := s.repo.UpsertNode(txCtx, domain.Node{
+						ID: uuid.New(), SubMapID: sm.ID, Code: fs.code, X: fs.x, Y: fs.y, Z: 0, PointType: "STORAGE", IsEnabled: true,
+					})
+					if err != nil {
+						return err
+					}
+					if _, err := s.repo.UpsertEdge(txCtx, domain.Edge{
+						ID: uuid.New(), SubMapID: sm.ID, FromNodeID: junctionNode.ID, ToNodeID: fn.ID, EdgeType: "LINE", DistanceMM: 1200, CostWeight: 100, IsEnabled: true,
+					}); err != nil {
+						return err
+					}
+					fb, err := s.repo.UpsertLocationBinding(txCtx, domain.LocationBinding{
+						ID: uuid.New(), SiteID: mv.SiteID, MapVersionID: versionID, LocationCode: fs.code,
+						LocationType: domain.LocationTypeFloor, BindingType: domain.BindingGraphNode, PhysicalSlotRef: "FLOOR:" + fs.code,
+						AreaID: towerArea.ID, DepthIndex: 1, DeviceAddress: json.RawMessage(fmt.Sprintf(`{"zone":"FLOOR-A","node":"%s"}`, fs.code)), IsEnabled: true,
+					})
+					if err != nil {
+						return err
+					}
+					fnID := fn.ID
+					if _, err := s.repo.InsertBindingAccessPoint(txCtx, domain.BindingAccessPoint{
+						ID: uuid.New(), BindingID: fb.ID, SubMapID: &smID, AccessNodeID: &fnID, Operation: "BOTH", Priority: 1, IsEnabled: true,
+					}); err != nil {
+						return err
+					}
+				}
+			}
+		}
+
+		// Connect vertical elevator shaft across levels 1 -> 10
+		for i := 0; i < len(lifterStations)-1; i++ {
+			if _, err := s.repo.UpsertTopologyLink(txCtx, domain.TopologyLink{
+				ID:            uuid.New(),
+				MapVersionID:  versionID,
+				FromStationID: lifterStations[i].ID,
+				ToStationID:   lifterStations[i+1].ID,
+				LinkType:      "VERTICAL_ELEVATOR",
+				TravelCostMS:  400,
+				Bidirectional: true,
+				IsEnabled:     true,
+			}); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	})
+	if err != nil {
+		return MapSnapshot{}, err
+	}
+	return s.GetVersionSnapshot(ctx, versionID)
+}

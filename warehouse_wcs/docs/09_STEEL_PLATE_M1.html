@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kho thép tấm · Mặt bằng và tháp M1</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f7;color:#1d3543;font:15px/1.5 "Segoe UI",sans-serif}main{max-width:1220px;margin:auto;padding:28px 24px}h1{font-size:clamp(26px,4vw,38px);letter-spacing:-.04em;margin:14px 0 2px}h2{font-size:18px;margin:0 0 12px}p{margin:5px 0 14px}nav,small,.sub{font-size:13px;color:#46606e}a{color:#135e70}nav{display:flex;flex-wrap:wrap;gap:16px}nav strong{margin-left:auto;color:#915017}section{background:white;border:1px solid #d2dde1;padding:20px;border-radius:12px;min-width:0}.layout{display:grid;grid-template-columns:1.2fr 1fr;gap:16px;margin:20px 0 16px}button{font:inherit;cursor:pointer;color:inherit;background:white;border:1px solid #bcced4;border-radius:6px;padding:7px 12px}button:hover{border-color:#0b6f70;background:#edf8f7}button[aria-pressed=true]{background:#154959;color:white;border-color:#154959}button:focus-visible{outline:3px solid #e48839;outline-offset:2px}.yard{padding:20px;background-color:#eff4f5;background-image:linear-gradient(#dee8eb 1px,transparent 1px),linear-gradient(90deg,#dee8eb 1px,transparent 1px);background-size:22px 22px;border:1px solid #b8cbd1;border-radius:7px;display:grid;grid-template-columns:1fr 1fr;gap:15px;text-align:center}.yard b{display:block;font-size:14px;margin-bottom:7px}.tower{grid-column:1/-1;border:2px solid #186267;background:#e0efed;padding:14px 8px;border-radius:7px}.slots{display:grid;grid-template-columns:1fr 1fr .85fr 1fr 1fr;gap:5px;align-items:stretch}.cell,.lift,.floor span{display:grid;place-content:center;padding:7px 2px;border:1px solid #bcced4;border-radius:4px;background:white;font-size:13px;min-height:42px}.lift{color:white;background:#436571;border:0}.cell.a{background:#ffe2b8;color:#803e04;border-color:#daa65d}.cell.b{background:#0e6b67;color:white;border-color:#0e6b67}.floor{grid-column:1/-1;display:grid;grid-template-columns:repeat(3,1fr);gap:6px;border-top:2px dashed #92aab2;padding-top:16px}.floor b{grid-column:1/-1}.floor span{background:#f9fbfc;color:#56707d}.row{display:grid;grid-template-columns:48px 1fr 1fr 38px 1fr 1fr;gap:4px;padding:3px;align-items:center;text-align:center}.row .cell{min-height:30px;padding:4px 1px}.row .lift{min-height:29px;font-size:11px;padding:2px}.row button{font-size:13px;padding:4px}.active{background:#cfebe8;border-radius:6px}.steps{display:flex;flex-wrap:wrap;gap:6px}.steps button{font-size:14px}.result{padding:14px 16px;background:#eef5f6;border-left:4px solid #0e6b67;margin-top:14px}.result p{margin:2px 0}.muted{color:#58717d;font-size:13px}.address{font:13px/1.6 Consolas,monospace;overflow-wrap:anywhere}article{max-width:850px;margin:25px 0}article li{padding-bottom:8px}select{font:inherit;padding:5px;border:1px solid #aec6cb;border-radius:5px;background:white;color:#154959}.head{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:8px}@media(max-width:820px){main{padding:16px 10px}.layout{grid-template-columns:1fr}section{padding:12px}.yard{padding:10px;gap:10px}.cell,.floor span{font-size:12px}.row{grid-template-columns:40px 1fr 1fr 29px 1fr 1fr}nav strong{margin:0}}
+</style>
+<main>
+<nav><a href="01_SYSTEM_ARCHITECTURE.html">Kiến trúc WCS</a><a href="02_DATABASE_ERD.html?schema=target#location_bindings">Ánh xạ vị trí</a><a href="09_STEEL_PLATE_M1.md">Quy tắc tích hợp</a><strong>MÔ PHỎNG · DỮ LIỆU MẪU</strong></nav>
+<h1>Một mặt bằng, mười mức kệ</h1>
+<p>Chọn mức M1 để đổi lát cắt bên trong tháp. Vị trí cổng, đệm và các ô sàn vẫn giữ nguyên.</p>
+<div class="layout">
+<section>
+<div class="head"><h2>Mặt bằng nhà xưởng</h2><label>Mức M1 <select id="level"></select></label></div>
+<div class="yard">
+<div class="tower"><b id="caption"></b><div id="plan" class="slots"></div></div>
+<div><b>Đệm M1</b><div id="buffer"></div></div><div><b>Cổng M1</b><div id="gate"></div></div>
+<div class="floor"><b>Khu sàn · thao tác thủ công giả định</b><span>Sàn 01</span><span>Sàn 02</span><span>Sàn 03</span></div>
+</div>
+<p class="muted">Sơ đồ quy ước, chưa đo kích thước thực. Hai bên tháp đặt D1 gần thang, D2 ở phía sâu. Đệm và cổng thuộc chân tháp.</p>
+<div id="addr" class="address"></div>
+</section>
+<section>
+<h2>Mặt cắt nhanh · 40 ô lưu trữ</h2>
+<div class="row sub"><span>Mức</span><span>A · D2</span><span>A · D1</span><span>Trục</span><span>B · D1</span><span>B · D2</span></div>
+<div id="rack"></div>
+<p class="muted">Bấm số mức để xem trên mặt bằng. A và B trên khay là mã khay mẫu, độc lập với tên bên kệ. Dấu — là ô trống trong ví dụ.</p>
+</section>
+</div>
+<section>
+<div class="head"><h2>Xuất khay B ở mức 03 · bên A · D2</h2><button id="locate">Xem mức 03</button></div>
+<div class="steps" id="steps"></div>
+<div class="result" aria-live="polite" id="result"></div>
+</section>
+<article><h2>Từ bản vẽ đến đơn vận chuyển</h2>
+<ol><li><b>WMS</b> quản lý ID vị trí, khay, tồn và giữ chỗ. Nhân viên chọn khay cần xuất hoặc vị trí được phép khi nhập.</li>
+<li><b>WCS</b> ghép ID vị trí với địa chỉ thật của máy theo phiên bản bản đồ. Một ô đổi chỗ trên màn hình vẫn giữ nguyên địa chỉ máy.</li>
+<li><b>Cổng</b> là điểm bàn giao duy nhất trong ví dụ. Nếu người nhận đưa khay ra ô sàn, WMS ghi nhận việc di chuyển đó. Chỉ thiết kế tuyến tự động trên sàn khi có thiết bị thực hiện.</li></ol></article>
+</main>
+<script>
+const el=id=>document.getElementById(id);
+const states=[
+['Ban đầu','A','B','','','Khay A chắn B. WMS giữ chỗ D1, D2, đệm và cổng trước khi giao kế hoạch.'],
+['1 · A ra đệm','','B','A','','D1 đã trống nhưng vẫn được giữ cho bước kéo B.'],
+['2 · B ra gần','B','','A','','Khay B đã chuyển từ D2 đến D1.'],
+['3 · B tới cổng','','','A','B','Khay B ở cổng. Nếu trả A thất bại, cần đối soát, chưa thể báo hoàn tất.'],
+['4 · Trả A','A','','','B','Đã trả A về D1. Khi mọi bước đã xác nhận, WCS báo hoàn tất vận chuyển. WMS vẫn chờ người nhận.'],
+['Xác nhận nhận B','A','','','','Người nhận đã lấy B. Ví dụ này là xuất kho. Nếu chuyển nội bộ ra sàn thì ghi nhận đích sàn thay vì trừ tồn.']
+];
+let step=0,level=3;
+const pad=n=>String(n).padStart(2,'0');
+const cell=(v,label='')=>'<span class="cell '+v.toLowerCase()+'">'+(label?label+'<br>':'')+(v?'Khay '+v:'—')+'</span>';
+function slots(i,state,labels=false){
+ const names=labels?['A · D2','A · D1','B · D1','B · D2']:[];
+ return cell(i===3?state[2]:'',names[0])+cell(i===3?state[1]:'',names[1])+'<span class="lift">'+(labels?'Thang':'│')+'</span>'+cell('',names[2])+cell('',names[3])
+}
+for(let i=10;i>0;i--){
+ el('level').add(new Option(pad(i),i));
+ const row=document.createElement('div');row.className='row';
+ const btn=document.createElement('button');btn.textContent=pad(i);btn.setAttribute('aria-label','Mức '+i);
+ btn.onclick=()=>{level=i;render()};row.append(btn);el('rack').append(row);
+}
+states.forEach((s,i)=>{const btn=document.createElement('button');btn.textContent=s[0];btn.onclick=()=>{step=i;render()};el('steps').append(btn)});
+el('level').onchange=e=>{level=Number(e.target.value);render()};
+el('locate').onclick=()=>{level=3;render();el('level').focus()};
+function render(){
+ const state=states[step];el('level').value=level;
+ el('caption').textContent='Tháp M1 · Mức '+pad(level)+' / 10';
+ el('plan').innerHTML=slots(level,state,true);
+ el('gate').innerHTML=cell(state[4]);el('buffer').innerHTML=cell(state[3]);
+ el('addr').textContent='Ví dụ ô sâu bên A · M1-A-L'+pad(level)+'-D2';
+ [...el('rack').children].forEach((row,j)=>{const i=10-j;row.classList.toggle('active',i===level);row.firstChild.setAttribute('aria-pressed',i===level);while(row.children.length>1)row.lastChild.remove();row.insertAdjacentHTML('beforeend',slots(i,state))});
+ [...el('steps').children].forEach((btn,i)=>btn.setAttribute('aria-pressed',i===step));
+ el('result').textContent=state[5]
+}
+render()
+</script></html>

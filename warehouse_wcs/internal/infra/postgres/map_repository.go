@@ -1,0 +1,784 @@
+package postgres
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"warehouse_wcs/internal/domain"
+	"warehouse_wcs/internal/infra/sqlcdb"
+	"warehouse_wcs/internal/ports"
+)
+
+var _ ports.MapRepository = (*MapRepository)(nil)
+
+type MapRepository struct {
+	q *sqlcdb.Queries
+}
+
+func NewMapRepository(pool *pgxpool.Pool) *MapRepository {
+	return &MapRepository{q: sqlcdb.New(pool)}
+}
+
+func mapPGError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.ErrNotFound
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		switch pgErr.Code {
+		case "23505":
+			return fmt.Errorf("%w: %s", domain.ErrConflict, pgErr.Detail)
+		case "23503", "23514":
+			return fmt.Errorf("%w: %s", domain.ErrInvalidInput, pgErr.Message)
+		}
+	}
+	return err
+}
+
+// -----------------------------------------------------------------------------
+// SITES
+// -----------------------------------------------------------------------------
+
+func (r *MapRepository) UpsertSite(ctx context.Context, site domain.Site) (domain.Site, error) {
+	row, err := queriesFor(ctx, r.q).UpsertSite(ctx, sqlcdb.UpsertSiteParams{
+		ID:             site.ID,
+		ExternalSiteID: toPGText(site.ExternalSiteID),
+		SiteCode:       site.SiteCode,
+		Name:           site.Name,
+		Environment:    string(site.Environment),
+		Mode:           string(site.Mode),
+		Status:         site.Status,
+	})
+	if err != nil {
+		return domain.Site{}, mapPGError(err)
+	}
+	return toDomainSite(row), nil
+}
+
+func (r *MapRepository) GetSiteByID(ctx context.Context, id uuid.UUID) (domain.Site, error) {
+	row, err := queriesFor(ctx, r.q).GetSiteByID(ctx, id)
+	if err != nil {
+		return domain.Site{}, mapPGError(err)
+	}
+	return toDomainSite(row), nil
+}
+
+func (r *MapRepository) GetSiteByCode(ctx context.Context, siteCode string) (domain.Site, error) {
+	row, err := queriesFor(ctx, r.q).GetSiteByCode(ctx, siteCode)
+	if err != nil {
+		return domain.Site{}, mapPGError(err)
+	}
+	return toDomainSite(row), nil
+}
+
+func (r *MapRepository) ListSites(ctx context.Context) ([]domain.Site, error) {
+	rows, err := queriesFor(ctx, r.q).ListSites(ctx)
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	out := make([]domain.Site, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, toDomainSite(row))
+	}
+	return out, nil
+}
+
+func (r *MapRepository) DeleteSite(ctx context.Context, id uuid.UUID) error {
+	return mapPGError(queriesFor(ctx, r.q).DeleteSite(ctx, id))
+}
+
+// -----------------------------------------------------------------------------
+// OPERATIONAL AREAS
+// -----------------------------------------------------------------------------
+
+func (r *MapRepository) UpsertOperationalArea(ctx context.Context, area domain.OperationalArea) (domain.OperationalArea, error) {
+	row, err := queriesFor(ctx, r.q).UpsertOperationalArea(ctx, sqlcdb.UpsertOperationalAreaParams{
+		ID:               area.ID,
+		SiteID:           area.SiteID,
+		Code:             area.Code,
+		Name:             area.Name,
+		AreaType:         string(area.AreaType),
+		DispatchOwner:    string(area.DispatchOwner),
+		WorkflowStrategy: toPGText(area.WorkflowStrategy),
+		Attributes:       jsonOrEmpty(area.Attributes),
+	})
+	if err != nil {
+		return domain.OperationalArea{}, mapPGError(err)
+	}
+	return toDomainArea(row), nil
+}
+
+func (r *MapRepository) GetOperationalAreaByID(ctx context.Context, id uuid.UUID) (domain.OperationalArea, error) {
+	row, err := queriesFor(ctx, r.q).GetOperationalAreaByID(ctx, id)
+	if err != nil {
+		return domain.OperationalArea{}, mapPGError(err)
+	}
+	return toDomainArea(row), nil
+}
+
+func (r *MapRepository) ListOperationalAreas(ctx context.Context, siteID uuid.UUID) ([]domain.OperationalArea, error) {
+	rows, err := queriesFor(ctx, r.q).ListOperationalAreasBySite(ctx, siteID)
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	out := make([]domain.OperationalArea, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, toDomainArea(row))
+	}
+	return out, nil
+}
+
+func (r *MapRepository) DeleteOperationalArea(ctx context.Context, siteID, areaID uuid.UUID) error {
+	return mapPGError(queriesFor(ctx, r.q).DeleteOperationalArea(ctx, sqlcdb.DeleteOperationalAreaParams{
+		ID:     areaID,
+		SiteID: siteID,
+	}))
+}
+
+// -----------------------------------------------------------------------------
+// MAP VERSIONS
+// -----------------------------------------------------------------------------
+
+func (r *MapRepository) CreateMapVersion(ctx context.Context, mv domain.MapVersion) (domain.MapVersion, error) {
+	row, err := queriesFor(ctx, r.q).CreateMapVersion(ctx, sqlcdb.CreateMapVersionParams{
+		ID:              mv.ID,
+		SiteID:          mv.SiteID,
+		Revision:        mv.Revision,
+		CatalogRevision: mv.CatalogRevision,
+		Status:          string(mv.Status),
+		PublishedAt:     toPGTimestamptz(mv.PublishedAt),
+	})
+	if err != nil {
+		return domain.MapVersion{}, mapPGError(err)
+	}
+	return toDomainMapVersion(row), nil
+}
+
+func (r *MapRepository) GetMapVersionByID(ctx context.Context, id uuid.UUID) (domain.MapVersion, error) {
+	row, err := queriesFor(ctx, r.q).GetMapVersionByID(ctx, id)
+	if err != nil {
+		return domain.MapVersion{}, mapPGError(err)
+	}
+	return toDomainMapVersion(row), nil
+}
+
+func (r *MapRepository) GetMaxMapRevision(ctx context.Context, siteID uuid.UUID) (int64, error) {
+	v, err := queriesFor(ctx, r.q).GetMaxMapRevision(ctx, siteID)
+	return v, mapPGError(err)
+}
+
+func (r *MapRepository) GetPublishedMapVersion(ctx context.Context, siteID uuid.UUID) (domain.MapVersion, error) {
+	row, err := queriesFor(ctx, r.q).GetPublishedMapVersion(ctx, siteID)
+	if err != nil {
+		return domain.MapVersion{}, mapPGError(err)
+	}
+	return toDomainMapVersion(row), nil
+}
+
+func (r *MapRepository) ListMapVersionsBySite(ctx context.Context, siteID uuid.UUID) ([]domain.MapVersion, error) {
+	rows, err := queriesFor(ctx, r.q).ListMapVersionsBySite(ctx, siteID)
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	out := make([]domain.MapVersion, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, toDomainMapVersion(row))
+	}
+	return out, nil
+}
+
+func (r *MapRepository) RetirePublishedMapVersions(ctx context.Context, siteID uuid.UUID) error {
+	return mapPGError(queriesFor(ctx, r.q).RetirePublishedMapVersions(ctx, siteID))
+}
+
+func (r *MapRepository) MarkMapVersionPublished(ctx context.Context, siteID, versionID uuid.UUID) (domain.MapVersion, error) {
+	row, err := queriesFor(ctx, r.q).MarkMapVersionPublished(ctx, sqlcdb.MarkMapVersionPublishedParams{
+		ID:     versionID,
+		SiteID: siteID,
+	})
+	if err != nil {
+		return domain.MapVersion{}, mapPGError(err)
+	}
+	return toDomainMapVersion(row), nil
+}
+
+// -----------------------------------------------------------------------------
+// SUB MAPS
+// -----------------------------------------------------------------------------
+
+func (r *MapRepository) UpsertSubMap(ctx context.Context, sm domain.SubMap) (domain.SubMap, error) {
+	row, err := queriesFor(ctx, r.q).UpsertSubMap(ctx, sqlcdb.UpsertSubMapParams{
+		ID:               sm.ID,
+		SiteID:           sm.SiteID,
+		AreaID:           sm.AreaID,
+		MapVersionID:     sm.MapVersionID,
+		Code:             sm.Code,
+		FloorNo:          int32(sm.FloorNo),
+		CoordinateSystem: string(sm.CoordinateSystem),
+		WidthMm:          int32(sm.WidthMM),
+		HeightMm:         int32(sm.HeightMM),
+		OriginXMm:        int32(sm.OriginXMM),
+		OriginYMm:        int32(sm.OriginYMM),
+		BackgroundUrl:    toPGText(sm.BackgroundURL),
+		Attributes:       jsonOrEmpty(sm.Attributes),
+		IsActive:         sm.IsActive,
+	})
+	if err != nil {
+		return domain.SubMap{}, mapPGError(err)
+	}
+	return toDomainSubMap(row), nil
+}
+
+func (r *MapRepository) GetSubMapByID(ctx context.Context, id uuid.UUID) (domain.SubMap, error) {
+	row, err := queriesFor(ctx, r.q).GetSubMapByID(ctx, id)
+	if err != nil {
+		return domain.SubMap{}, mapPGError(err)
+	}
+	return toDomainSubMap(row), nil
+}
+
+func (r *MapRepository) ListSubMapsByVersion(ctx context.Context, mapVersionID uuid.UUID) ([]domain.SubMap, error) {
+	rows, err := queriesFor(ctx, r.q).ListSubMapsByVersion(ctx, mapVersionID)
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	out := make([]domain.SubMap, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, toDomainSubMap(row))
+	}
+	return out, nil
+}
+
+func (r *MapRepository) DeleteSubMap(ctx context.Context, id uuid.UUID) error {
+	return mapPGError(queriesFor(ctx, r.q).DeleteSubMap(ctx, id))
+}
+
+// -----------------------------------------------------------------------------
+// NODES & EDGES
+// -----------------------------------------------------------------------------
+
+func (r *MapRepository) UpsertNode(ctx context.Context, n domain.Node) (domain.Node, error) {
+	row, err := queriesFor(ctx, r.q).UpsertNode(ctx, sqlcdb.UpsertNodeParams{
+		ID:                   n.ID,
+		SubMapID:             n.SubMapID,
+		Code:                 n.Code,
+		X:                    int32(n.X),
+		Y:                    int32(n.Y),
+		Z:                    int32(n.Z),
+		HeadingDeg:           n.HeadingDeg,
+		PointType:            n.PointType,
+		RequiredCapabilities: nonNilStrings(n.RequiredCapabilities),
+		Attributes:           jsonOrEmpty(n.Attributes),
+		IsEnabled:            n.IsEnabled,
+	})
+	if err != nil {
+		return domain.Node{}, mapPGError(err)
+	}
+	return toDomainNode(row), nil
+}
+
+func (r *MapRepository) ListNodesByVersion(ctx context.Context, mapVersionID uuid.UUID) ([]domain.Node, error) {
+	rows, err := queriesFor(ctx, r.q).ListNodesByVersion(ctx, mapVersionID)
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	out := make([]domain.Node, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, toDomainNode(row))
+	}
+	return out, nil
+}
+
+func (r *MapRepository) DeleteNodesBySubMap(ctx context.Context, subMapID uuid.UUID) error {
+	return mapPGError(queriesFor(ctx, r.q).DeleteNodesBySubMap(ctx, subMapID))
+}
+
+func (r *MapRepository) UpsertEdge(ctx context.Context, e domain.Edge) (domain.Edge, error) {
+	row, err := queriesFor(ctx, r.q).UpsertEdge(ctx, sqlcdb.UpsertEdgeParams{
+		ID:                   e.ID,
+		SubMapID:             e.SubMapID,
+		FromNodeID:           e.FromNodeID,
+		ToNodeID:             e.ToNodeID,
+		EdgeType:             e.EdgeType,
+		DistanceMm:           int32(e.DistanceMM),
+		CostWeight:           int32(e.CostWeight),
+		MaxVelocityMms:       toPGInt4(e.MaxVelocityMMS),
+		LimitWeightKg:        toPGNumeric(e.LimitWeightKG),
+		RequiredCapabilities: nonNilStrings(e.RequiredCapabilities),
+		ControlPoints:        e.ControlPoints,
+		Attributes:           jsonOrEmpty(e.Attributes),
+		IsEnabled:            e.IsEnabled,
+	})
+	if err != nil {
+		return domain.Edge{}, mapPGError(err)
+	}
+	return toDomainEdge(row), nil
+}
+
+func (r *MapRepository) ListEdgesByVersion(ctx context.Context, mapVersionID uuid.UUID) ([]domain.Edge, error) {
+	rows, err := queriesFor(ctx, r.q).ListEdgesByVersion(ctx, mapVersionID)
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	out := make([]domain.Edge, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, toDomainEdge(row))
+	}
+	return out, nil
+}
+
+func (r *MapRepository) DeleteEdgesBySubMap(ctx context.Context, subMapID uuid.UUID) error {
+	return mapPGError(queriesFor(ctx, r.q).DeleteEdgesBySubMap(ctx, subMapID))
+}
+
+// -----------------------------------------------------------------------------
+// STATIONS, TOPOLOGY LINKS & TRAFFIC ZONES
+// -----------------------------------------------------------------------------
+
+func (r *MapRepository) UpsertStation(ctx context.Context, st domain.Station) (domain.Station, error) {
+	row, err := queriesFor(ctx, r.q).UpsertStation(ctx, sqlcdb.UpsertStationParams{
+		ID:           st.ID,
+		SiteID:       st.SiteID,
+		AreaID:       st.AreaID,
+		MapVersionID: st.MapVersionID,
+		SubMapID:     toNullUUID(st.SubMapID),
+		NodeID:       toNullUUID(st.NodeID),
+		Code:         st.Code,
+		StationType:  st.StationType,
+		CarryMode:    st.CarryMode,
+		Capacity:     int32(st.Capacity),
+		Attributes:   jsonOrEmpty(st.Attributes),
+		Status:       st.Status,
+	})
+	if err != nil {
+		return domain.Station{}, mapPGError(err)
+	}
+	return toDomainStation(row), nil
+}
+
+func (r *MapRepository) ListStationsByVersion(ctx context.Context, mapVersionID uuid.UUID) ([]domain.Station, error) {
+	rows, err := queriesFor(ctx, r.q).ListStationsByVersion(ctx, mapVersionID)
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	out := make([]domain.Station, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, toDomainStation(row))
+	}
+	return out, nil
+}
+
+func (r *MapRepository) DeleteStationsBySubMap(ctx context.Context, subMapID uuid.UUID) error {
+	return mapPGError(queriesFor(ctx, r.q).DeleteStationsBySubMap(ctx, toNullUUID(&subMapID)))
+}
+
+func (r *MapRepository) UpsertTopologyLink(ctx context.Context, link domain.TopologyLink) (domain.TopologyLink, error) {
+	row, err := queriesFor(ctx, r.q).UpsertTopologyLink(ctx, sqlcdb.UpsertTopologyLinkParams{
+		ID:                   link.ID,
+		MapVersionID:         link.MapVersionID,
+		FromStationID:        link.FromStationID,
+		ToStationID:          link.ToStationID,
+		LinkType:             link.LinkType,
+		RequiredCapabilities: nonNilStrings(link.RequiredCapabilities),
+		TravelCostMs:         int32(link.TravelCostMS),
+		Bidirectional:        link.Bidirectional,
+		Attributes:           jsonOrEmpty(link.Attributes),
+		IsEnabled:            link.IsEnabled,
+	})
+	if err != nil {
+		return domain.TopologyLink{}, mapPGError(err)
+	}
+	return toDomainTopologyLink(row), nil
+}
+
+func (r *MapRepository) ListTopologyLinksByVersion(ctx context.Context, mapVersionID uuid.UUID) ([]domain.TopologyLink, error) {
+	rows, err := queriesFor(ctx, r.q).ListTopologyLinksByVersion(ctx, mapVersionID)
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	out := make([]domain.TopologyLink, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, toDomainTopologyLink(row))
+	}
+	return out, nil
+}
+
+func (r *MapRepository) DeleteTopologyLink(ctx context.Context, id uuid.UUID) error {
+	return mapPGError(queriesFor(ctx, r.q).DeleteTopologyLink(ctx, id))
+}
+
+func (r *MapRepository) ListTrafficZonesByVersion(ctx context.Context, mapVersionID uuid.UUID) ([]domain.TrafficZone, error) {
+	rows, err := queriesFor(ctx, r.q).ListTrafficZonesByVersion(ctx, mapVersionID)
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	out := make([]domain.TrafficZone, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, domain.TrafficZone{
+			ID:           row.ID,
+			MapVersionID: row.MapVersionID,
+			SubMapID:     nullUUIDPtr(row.SubMapID),
+			Code:         row.Code,
+			ZoneType:     row.ZoneType,
+			MaxDevices:   int(row.MaxDevices),
+			NodeCodes:    row.NodeCodes,
+			Geometry:     row.Geometry,
+			IsLocked:     row.IsLocked,
+		})
+	}
+	return out, nil
+}
+
+// -----------------------------------------------------------------------------
+// LOCATION BINDINGS & ACCESS POINTS
+// -----------------------------------------------------------------------------
+
+func (r *MapRepository) UpsertLocationBinding(ctx context.Context, b domain.LocationBinding) (domain.LocationBinding, error) {
+	row, err := queriesFor(ctx, r.q).UpsertLocationBinding(ctx, sqlcdb.UpsertLocationBindingParams{
+		ID:                 b.ID,
+		SiteID:             b.SiteID,
+		MapVersionID:       b.MapVersionID,
+		CatalogID:          toNullUUID(b.CatalogID),
+		ExternalLocationID: toPGText(b.ExternalLocationID),
+		LocationCode:       b.LocationCode,
+		LocationType:       string(b.LocationType),
+		BindingType:        string(b.BindingType),
+		PhysicalSlotRef:    b.PhysicalSlotRef,
+		AreaID:             b.AreaID,
+		LaneCode:           toPGText(b.LaneCode),
+		DepthIndex:         b.DepthIndex,
+		DeviceAddress:      jsonOrEmpty(b.DeviceAddress),
+		MaxWeightKg:        toPGNumeric(b.MaxWeightKG),
+		IsEnabled:          b.IsEnabled,
+	})
+	if err != nil {
+		return domain.LocationBinding{}, mapPGError(err)
+	}
+	return toDomainLocationBinding(row), nil
+}
+
+func (r *MapRepository) ListLocationBindingsByVersion(ctx context.Context, mapVersionID uuid.UUID) ([]domain.LocationBinding, error) {
+	rows, err := queriesFor(ctx, r.q).ListLocationBindingsByVersion(ctx, mapVersionID)
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	out := make([]domain.LocationBinding, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, toDomainLocationBinding(row))
+	}
+	return out, nil
+}
+
+func (r *MapRepository) DeleteLocationBindingsBySubMap(ctx context.Context, subMapID uuid.UUID) error {
+	return mapPGError(queriesFor(ctx, r.q).DeleteLocationBindingsBySubMap(ctx, toNullUUID(&subMapID)))
+}
+
+func (r *MapRepository) InsertBindingAccessPoint(ctx context.Context, ap domain.BindingAccessPoint) (domain.BindingAccessPoint, error) {
+	row, err := queriesFor(ctx, r.q).InsertBindingAccessPoint(ctx, sqlcdb.InsertBindingAccessPointParams{
+		ID:                   ap.ID,
+		BindingID:            ap.BindingID,
+		SubMapID:             toNullUUID(ap.SubMapID),
+		AccessNodeID:         toNullUUID(ap.AccessNodeID),
+		StationID:            toNullUUID(ap.StationID),
+		Operation:            ap.Operation,
+		ApproachDir:          ap.ApproachDir,
+		DeviceClass:          toPGText(ap.DeviceClass),
+		RequiredCapabilities: nonNilStrings(ap.RequiredCapabilities),
+		Priority:             ap.Priority,
+		IsEnabled:            ap.IsEnabled,
+	})
+	if err != nil {
+		return domain.BindingAccessPoint{}, mapPGError(err)
+	}
+	return toDomainAccessPoint(row), nil
+}
+
+func (r *MapRepository) ListBindingAccessPointsByVersion(ctx context.Context, mapVersionID uuid.UUID) ([]domain.BindingAccessPoint, error) {
+	rows, err := queriesFor(ctx, r.q).ListBindingAccessPointsByVersion(ctx, mapVersionID)
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	out := make([]domain.BindingAccessPoint, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, toDomainAccessPoint(row))
+	}
+	return out, nil
+}
+
+func (r *MapRepository) DeleteBindingAccessPointsBySubMap(ctx context.Context, subMapID uuid.UUID) error {
+	return mapPGError(queriesFor(ctx, r.q).DeleteBindingAccessPointsBySubMap(ctx, toNullUUID(&subMapID)))
+}
+
+// -----------------------------------------------------------------------------
+// MAPPERS
+// -----------------------------------------------------------------------------
+
+func toDomainSite(row sqlcdb.WcsSite) domain.Site {
+	return domain.Site{
+		ID:             row.ID,
+		ExternalSiteID: textPtr(row.ExternalSiteID),
+		SiteCode:       row.SiteCode,
+		Name:           row.Name,
+		Environment:    domain.SiteEnvironment(row.Environment),
+		Mode:           domain.SiteMode(row.Mode),
+		Status:         row.Status,
+		CreatedAt:      row.CreatedAt.Time,
+		UpdatedAt:      row.UpdatedAt.Time,
+	}
+}
+
+func toDomainArea(row sqlcdb.WcsOperationalArea) domain.OperationalArea {
+	return domain.OperationalArea{
+		ID:               row.ID,
+		SiteID:           row.SiteID,
+		Code:             row.Code,
+		Name:             row.Name,
+		AreaType:         domain.AreaType(row.AreaType),
+		DispatchOwner:    domain.DispatchOwner(row.DispatchOwner),
+		WorkflowStrategy: textPtr(row.WorkflowStrategy),
+		Attributes:       row.Attributes,
+		CreatedAt:        row.CreatedAt.Time,
+	}
+}
+
+func toDomainMapVersion(row sqlcdb.WcsMapVersion) domain.MapVersion {
+	return domain.MapVersion{
+		ID:              row.ID,
+		SiteID:          row.SiteID,
+		Revision:        row.Revision,
+		CatalogRevision: row.CatalogRevision,
+		Status:          domain.MapVersionStatus(row.Status),
+		PublishedAt:     timePtr(row.PublishedAt),
+		CreatedAt:       row.CreatedAt.Time,
+	}
+}
+
+func toDomainSubMap(row sqlcdb.WcsSubMap) domain.SubMap {
+	return domain.SubMap{
+		ID:               row.ID,
+		SiteID:           row.SiteID,
+		AreaID:           row.AreaID,
+		MapVersionID:     row.MapVersionID,
+		Code:             row.Code,
+		FloorNo:          int(row.FloorNo),
+		CoordinateSystem: domain.CoordinateSystem(row.CoordinateSystem),
+		WidthMM:          int(row.WidthMm),
+		HeightMM:         int(row.HeightMm),
+		OriginXMM:        int(row.OriginXMm),
+		OriginYMM:        int(row.OriginYMm),
+		BackgroundURL:    textPtr(row.BackgroundUrl),
+		Attributes:       row.Attributes,
+		IsActive:         row.IsActive,
+		CreatedAt:        row.CreatedAt.Time,
+	}
+}
+
+func toDomainNode(row sqlcdb.WcsNode) domain.Node {
+	return domain.Node{
+		ID:                   row.ID,
+		SubMapID:             row.SubMapID,
+		Code:                 row.Code,
+		X:                    int(row.X),
+		Y:                    int(row.Y),
+		Z:                    int(row.Z),
+		HeadingDeg:           row.HeadingDeg,
+		PointType:            row.PointType,
+		RequiredCapabilities: row.RequiredCapabilities,
+		Attributes:           row.Attributes,
+		IsEnabled:            row.IsEnabled,
+	}
+}
+
+func toDomainEdge(row sqlcdb.WcsEdge) domain.Edge {
+	return domain.Edge{
+		ID:                   row.ID,
+		SubMapID:             row.SubMapID,
+		FromNodeID:           row.FromNodeID,
+		ToNodeID:             row.ToNodeID,
+		EdgeType:             row.EdgeType,
+		DistanceMM:           int(row.DistanceMm),
+		CostWeight:           int(row.CostWeight),
+		MaxVelocityMMS:       int4Ptr(row.MaxVelocityMms),
+		LimitWeightKG:        numericPtr(row.LimitWeightKg),
+		RequiredCapabilities: row.RequiredCapabilities,
+		ControlPoints:        row.ControlPoints,
+		Attributes:           row.Attributes,
+		IsEnabled:            row.IsEnabled,
+	}
+}
+
+func toDomainStation(row sqlcdb.WcsStation) domain.Station {
+	return domain.Station{
+		ID:           row.ID,
+		SiteID:       row.SiteID,
+		AreaID:       row.AreaID,
+		MapVersionID: row.MapVersionID,
+		SubMapID:     nullUUIDPtr(row.SubMapID),
+		NodeID:       nullUUIDPtr(row.NodeID),
+		Code:         row.Code,
+		StationType:  row.StationType,
+		CarryMode:    row.CarryMode,
+		Capacity:     int(row.Capacity),
+		Attributes:   row.Attributes,
+		Status:       row.Status,
+	}
+}
+
+func toDomainTopologyLink(row sqlcdb.WcsTopologyLink) domain.TopologyLink {
+	return domain.TopologyLink{
+		ID:                   row.ID,
+		MapVersionID:         row.MapVersionID,
+		FromStationID:        row.FromStationID,
+		ToStationID:          row.ToStationID,
+		LinkType:             row.LinkType,
+		RequiredCapabilities: row.RequiredCapabilities,
+		TravelCostMS:         int(row.TravelCostMs),
+		Bidirectional:        row.Bidirectional,
+		Attributes:           row.Attributes,
+		IsEnabled:            row.IsEnabled,
+	}
+}
+
+func toDomainLocationBinding(row sqlcdb.WcsLocationBinding) domain.LocationBinding {
+	return domain.LocationBinding{
+		ID:                 row.ID,
+		SiteID:             row.SiteID,
+		MapVersionID:       row.MapVersionID,
+		CatalogID:          nullUUIDPtr(row.CatalogID),
+		ExternalLocationID: textPtr(row.ExternalLocationID),
+		LocationCode:       row.LocationCode,
+		LocationType:       domain.LocationType(row.LocationType),
+		BindingType:        domain.BindingType(row.BindingType),
+		PhysicalSlotRef:    row.PhysicalSlotRef,
+		AreaID:             row.AreaID,
+		LaneCode:           textPtr(row.LaneCode),
+		DepthIndex:         row.DepthIndex,
+		DeviceAddress:      row.DeviceAddress,
+		MaxWeightKG:        numericPtr(row.MaxWeightKg),
+		IsEnabled:          row.IsEnabled,
+		UpdatedAt:          row.UpdatedAt.Time,
+	}
+}
+
+func toDomainAccessPoint(row sqlcdb.WcsBindingAccessPoint) domain.BindingAccessPoint {
+	return domain.BindingAccessPoint{
+		ID:                   row.ID,
+		BindingID:            row.BindingID,
+		SubMapID:             nullUUIDPtr(row.SubMapID),
+		AccessNodeID:         nullUUIDPtr(row.AccessNodeID),
+		StationID:            nullUUIDPtr(row.StationID),
+		Operation:            row.Operation,
+		ApproachDir:          row.ApproachDir,
+		DeviceClass:          textPtr(row.DeviceClass),
+		RequiredCapabilities: row.RequiredCapabilities,
+		Priority:             row.Priority,
+		IsEnabled:            row.IsEnabled,
+	}
+}
+
+func textPtr(t pgtype.Text) *string {
+	if !t.Valid {
+		return nil
+	}
+	s := t.String
+	return &s
+}
+
+func toPGText(s *string) pgtype.Text {
+	if s == nil || *s == "" {
+		return pgtype.Text{Valid: false}
+	}
+	return pgtype.Text{String: *s, Valid: true}
+}
+
+func timePtr(t pgtype.Timestamptz) *time.Time {
+	if !t.Valid {
+		return nil
+	}
+	v := t.Time
+	return &v
+}
+
+func toPGTimestamptz(t *time.Time) pgtype.Timestamptz {
+	if t == nil {
+		return pgtype.Timestamptz{Valid: false}
+	}
+	return pgtype.Timestamptz{Time: *t, Valid: true}
+}
+
+func nullUUIDPtr(u uuid.NullUUID) *uuid.UUID {
+	if !u.Valid {
+		return nil
+	}
+	v := u.UUID
+	return &v
+}
+
+func toNullUUID(u *uuid.UUID) uuid.NullUUID {
+	if u == nil {
+		return uuid.NullUUID{Valid: false}
+	}
+	return uuid.NullUUID{UUID: *u, Valid: true}
+}
+
+func int4Ptr(v pgtype.Int4) *int {
+	if !v.Valid {
+		return nil
+	}
+	i := int(v.Int32)
+	return &i
+}
+
+func toPGInt4(v *int) pgtype.Int4 {
+	if v == nil {
+		return pgtype.Int4{Valid: false}
+	}
+	return pgtype.Int4{Int32: int32(*v), Valid: true}
+}
+
+func numericPtr(n pgtype.Numeric) *float64 {
+	if !n.Valid {
+		return nil
+	}
+	f, err := n.Float64Value()
+	if err != nil || !f.Valid {
+		return nil
+	}
+	v := f.Float64
+	return &v
+}
+
+func toPGNumeric(f *float64) pgtype.Numeric {
+	if f == nil {
+		return pgtype.Numeric{Valid: false}
+	}
+	var n pgtype.Numeric
+	_ = n.Scan(fmt.Sprintf("%.2f", *f))
+	return n
+}
+
+func jsonOrEmpty(raw json.RawMessage) []byte {
+	if len(raw) == 0 {
+		return []byte("{}")
+	}
+	return raw
+}
+
+func nonNilStrings(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}

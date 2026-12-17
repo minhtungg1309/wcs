@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sơ Đồ Kiến Trúc Tổng Quan Các Tầng — WMS &amp; Go WCS</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --paper: #f6f6f4;
+      --ink: #222736;
+      --muted: #4f5d75;
+      --soft: #6b778d;
+      --rule: rgba(34, 39, 54, 0.14);
+      --rule-solid: #c5cbd6;
+      --accent: #bf4520;
+      --blue: #1d5fa7;
+      --green: #1e7a46;
+      --amber: #b45309;
+      --teal: #0f766e;
+      --font-sans: "Segoe UI", system-ui, -apple-system, sans-serif;
+      --font-mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+    }
+    body {
+      font-family: var(--font-sans);
+      background: var(--paper);
+      color: var(--ink);
+      padding: 28px 24px 40px;
+      line-height: 1.45;
+    }
+    .frame { max-width: 1280px; margin: 0 auto; }
+    header {
+      border-bottom: 1px solid var(--rule-solid);
+      padding-bottom: 14px;
+      margin-bottom: 20px;
+    }
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+    h1 { font-size: 26px; font-weight: 700; letter-spacing: -0.01em; margin-bottom: 6px; }
+    .subtitle { font-size: 13.5px; color: var(--muted); max-width: 960px; }
+
+    .diagram-wrap {
+      background: #ffffff;
+      border: 1px solid var(--rule-solid);
+      border-radius: 10px;
+      padding: 16px;
+      overflow-x: auto;
+      margin-bottom: 16px;
+    }
+    svg { width: 100%; min-width: 1160px; height: auto; display: block; }
+
+    .legend {
+      display: flex; flex-wrap: wrap; gap: 12px 24px;
+      padding: 10px 4px;
+      border-top: 1px solid var(--rule);
+      border-bottom: 1px solid var(--rule);
+      font-family: var(--font-mono); font-size: 11.5px; color: var(--muted);
+    }
+    .legend-item { display: inline-flex; align-items: center; gap: 7px; }
+    .sw { width: 15px; height: 12px; border-radius: 3px; display: inline-block; }
+    footer {
+      margin-top: 14px;
+      display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px;
+      font-family: var(--font-mono); font-size: 11px; color: var(--soft);
+    }
+    .navlinks{display:flex;flex-wrap:wrap;gap:8px 20px;margin:0 0 18px;font:600 13px system-ui}
+    .navlinks a,.notes a{color:#205884;text-underline-offset:4px}
+    .notes{margin:24px 0;font:15px/1.55 system-ui;color:#27374a}
+    .notes h2{font-size:21px;margin:24px 0 12px}
+    .notes h3{margin:0 0 6px;font-size:16px}
+    .notes p{margin:0 0 8px}
+    .notes .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,265px),1fr));gap:18px}
+    .notes article{border-top:3px solid #14756c;padding:12px 0}
+    .notes article:nth-child(2){border-color:#b45309}
+    .notes article:nth-child(3){border-color:#42689a}
+    .notes details{padding:12px 0;border-bottom:1px solid #cdd5dd}
+    .notes summary{font-weight:600;cursor:pointer}
+    .notes details p{margin:10px 0 0}
+    .diagram-wrap,.diagram-container{scrollbar-color:#8ba1b7 #edf1f4}
+    @media(max-width:640px){body{padding:18px 12px}footer{flex-wrap:wrap;overflow-wrap:anywhere}.diagram-wrap{padding:4px}}
+    @media print{svg{min-width:0!important}.navlinks{display:none}.notes article{break-inside:avoid}}
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <nav class="navlinks" aria-label="Tài liệu liên quan">
+      <a href="00_OVERALL_ARCHITECTURE.html">00 · Tổng quan</a>
+      <a href="01_SYSTEM_ARCHITECTURE.html">01 · Bên trong WCS</a>
+      <a href="02_DATABASE_ERD.html">02 · Dữ liệu</a>
+      <a href="03_WMS_WCS_CONTRACT.md">03 · Contract v1</a>
+      <a href="08_MEGVII_FIELD_REVIEW.md">08 · Khảo sát Megvii</a>
+    </nav>
+    <header>
+      <div class="eyebrow">warehouse_wcs · Kiến trúc đích · 4 tầng · 3 điểm tích hợp</div>
+      <h1>Từ đơn kho đến bàn giao khay</h1>
+      <p class="subtitle"><strong>WMS</strong> chọn khay, giữ chỗ và xác nhận xuất. <strong>WCS</strong> điều phối thiết bị và theo dõi khay đến điểm bàn giao. Hai hệ thống có cơ sở dữ liệu riêng và trao đổi qua Contract v1. Sơ đồ mô tả kiến trúc đích.</p>
+    </header>
+
+    <div class="diagram-wrap">
+      <svg viewBox="0 0 1240 880" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Sơ đồ kiến trúc tổng quan 4 tầng WMS và Go WCS">
+        <defs>
+          <marker id="arr-ink" markerWidth="9" markerHeight="6" refX="8" refY="3" orient="auto">
+            <polygon points="0 0, 9 3, 0 6" fill="#3b475c"/>
+          </marker>
+          <marker id="arr-blue" markerWidth="9" markerHeight="6" refX="8" refY="3" orient="auto">
+            <polygon points="0 0, 9 3, 0 6" fill="#1d5fa7"/>
+          </marker>
+          <marker id="arr-green" markerWidth="9" markerHeight="6" refX="8" refY="3" orient="auto">
+            <polygon points="0 0, 9 3, 0 6" fill="#1e7a46"/>
+          </marker>
+          <marker id="arr-amber" markerWidth="9" markerHeight="6" refX="8" refY="3" orient="auto">
+            <polygon points="0 0, 9 3, 0 6" fill="#b45309"/>
+          </marker>
+          <marker id="arr-accent" markerWidth="9" markerHeight="6" refX="8" refY="3" orient="auto">
+            <polygon points="0 0, 9 3, 0 6" fill="#bf4520"/>
+          </marker>
+          <marker id="arr-teal" markerWidth="9" markerHeight="6" refX="8" refY="3" orient="auto">
+            <polygon points="0 0, 9 3, 0 6" fill="#0f766e"/>
+          </marker>
+          <marker id="arr-teal-start" markerWidth="9" markerHeight="6" refX="1" refY="3" orient="auto">
+            <polygon points="9 0, 0 3, 9 6" fill="#0f766e"/>
+          </marker>
+          <marker id="arr-ink-start" markerWidth="9" markerHeight="6" refX="1" refY="3" orient="auto">
+            <polygon points="9 0, 0 3, 9 6" fill="#3b475c"/>
+          </marker>
+        </defs>
+
+        <!-- Canvas background -->
+        <rect width="1240" height="880" fill="#ffffff"/>
+
+        <!-- ===================================================================== -->
+        <!-- LAYER 1 CONTAINER: PRESENTATION (1 WEB, 1 LOGIN)                      -->
+        <!-- ===================================================================== -->
+        <rect x="20" y="18" width="1200" height="106" rx="8" fill="#f4f8fc" stroke="#1d5fa7" stroke-width="1.2"/>
+        <rect x="36" y="8" width="430" height="20" rx="4" fill="#1d5fa7"/>
+        <text x="251" y="22" fill="#ffffff" font-size="11" font-family="ui-monospace, Consolas, monospace" font-weight="700" text-anchor="middle" letter-spacing="0.06em">TẦNG 1 · GIAO DIỆN CHUNG VÀ PHÂN QUYỀN THEO KHO</text>
+
+        <!-- Layer 1 Boxes -->
+        <rect x="44" y="42" width="330" height="66" rx="6" fill="#ffffff" stroke="#1e7a46" stroke-width="1.3"/>
+        <text x="209" y="64" fill="#1e7a46" font-size="13.5" font-weight="700" text-anchor="middle">Menu Kho (WMS)</text>
+        <text x="209" y="82" fill="#4f5d75" font-size="11.5" text-anchor="middle">Kho · Tháp/Vùng · Sinh Location theo công thức</text>
+        <text x="209" y="98" fill="#4f5d75" font-size="11.5" text-anchor="middle">Vật tư · Khay · Tồn kho · Đơn Nhập/Xuất</text>
+
+        <rect x="412" y="42" width="346" height="66" rx="6" fill="#ffffff" stroke="#6d28d9" stroke-width="1.2" stroke-dasharray="5,3"/>
+        <text x="585" y="64" fill="#5b21b6" font-size="13.5" font-weight="700" text-anchor="middle">Giám Sát 2D / 3D (Chỉ Đọc · Read-Only)</text>
+        <text x="585" y="82" fill="#4f5d75" font-size="11.5" text-anchor="middle">Đọc hình bản đồ &amp; xe real-time từ WCS (MQTT WS)</text>
+        <text x="585" y="98" fill="#4f5d75" font-size="11.5" text-anchor="middle">+ Đọc tồn kho từ WMS → ghép theo location_id</text>
+
+        <rect x="796" y="42" width="400" height="66" rx="6" fill="#ffffff" stroke="#bf4520" stroke-width="1.3"/>
+        <text x="996" y="64" fill="#bf4520" font-size="13.5" font-weight="700" text-anchor="middle">Menu Điều Khiển (WCS)</text>
+        <text x="996" y="82" fill="#4f5d75" font-size="11.5" text-anchor="middle">Thiết bị/PLC · Vẽ bản đồ vật lý · Gán vị trí (Auto-Match)</text>
+        <text x="996" y="98" fill="#4f5d75" font-size="11.5" text-anchor="middle">Kiểm tra sẵn sàng &amp; Publish (hoặc tách Web WCS riêng)</text>
+
+        <!-- ===================================================================== -->
+        <!-- LAYER 2 CONTAINER: WMS (UPSTREAM - WHAT)                              -->
+        <!-- ===================================================================== -->
+        <rect x="20" y="176" width="1020" height="122" rx="8" fill="#f3faf5" stroke="#1e7a46" stroke-width="1.2"/>
+        <rect x="36" y="166" width="446" height="20" rx="4" fill="#1e7a46"/>
+        <text x="259" y="180" fill="#ffffff" font-size="11" font-family="ui-monospace, Consolas, monospace" font-weight="700" text-anchor="middle" letter-spacing="0.06em">TẦNG 2 · WMS QUẢN LÝ ĐƠN HÀNG VÀ TỒN KHO</text>
+        <text x="1024" y="192" fill="#1e7a46" font-size="11" font-family="ui-monospace, Consolas, monospace" text-anchor="end">Steel Plate · WMS khác qua connector</text>
+
+        <!-- Layer 2 Boxes -->
+        <rect x="44" y="204" width="318" height="78" rx="6" fill="#ffffff" stroke="#1e7a46" stroke-width="1.2"/>
+        <text x="203" y="225" fill="#222736" font-size="13" font-weight="700" text-anchor="middle">Lõi Nghiệp Vụ &amp; Sổ Tồn Duy Nhất</text>
+        <text x="203" y="243" fill="#4f5d75" font-size="11.5" text-anchor="middle">Auth/RBAC (ký JWT RS256) · Warehouse · StorageUnit</text>
+        <text x="203" y="259" fill="#4f5d75" font-size="11.5" text-anchor="middle">Location (logic + depth) · Material · LoadUnit · Job</text>
+        <text x="203" y="274" fill="#1e7a46" font-size="10.5" font-family="ui-monospace, Consolas, monospace" font-weight="600" text-anchor="middle">✓ Không có Node / Edge / Direction / PLC</text>
+
+        <rect x="396" y="204" width="336" height="78" rx="6" fill="#ffffff" stroke="#1e7a46" stroke-width="1.2"/>
+        <text x="564" y="225" fill="#222736" font-size="13" font-weight="700" text-anchor="middle">Cổng Thực Thi (JobExecutionPort)</text>
+        <text x="564" y="244" fill="#4f5d75" font-size="11.5" text-anchor="middle">• ManualExecutor: Kho thủ công / PDA (chạy không cần WCS)</text>
+        <text x="564" y="261" fill="#4f5d75" font-size="11.5" text-anchor="middle">• WcsConnector: Dịch sang Contract v1 (kèm DoubleDeepPlanner)</text>
+        <text x="564" y="275" fill="#4f5d75" font-size="10.5" font-family="ui-monospace, Consolas, monospace" text-anchor="middle">Tách 3 trạng thái: Job ≠ Execution ≠ Handoff</text>
+
+        <rect x="766" y="204" width="252" height="78" rx="6" fill="#ffffff" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="4,3"/>
+        <text x="892" y="225" fill="#222736" font-size="13" font-weight="700" text-anchor="middle">DB WMS Riêng (PostgreSQL)</text>
+        <text x="892" y="244" fill="#4f5d75" font-size="11.5" text-anchor="middle">locations · trays · stock · jobs</text>
+        <text x="892" y="260" fill="#4f5d75" font-size="11.5" text-anchor="middle">wms_executions · wms_outbox · wms_inbox</text>
+        <text x="892" y="275" fill="#6b778d" font-size="10.5" font-family="ui-monospace, Consolas, monospace" text-anchor="middle">Không chia sẻ DB · Không CDC</text>
+
+        <!-- Internal Layer 2 arrows -->
+        <line x1="362" y1="243" x2="394" y2="243" stroke="#3b475c" stroke-width="1.4" marker-start="url(#arr-ink-start)" marker-end="url(#arr-ink)"/>
+        <line x1="732" y1="243" x2="764" y2="243" stroke="#3b475c" stroke-width="1.4" marker-start="url(#arr-ink-start)" marker-end="url(#arr-ink)"/>
+
+        <!-- ===================================================================== -->
+        <!-- BOUNDARY STRIP: NORTHBOUND CONTRACT (3 BRIDGES ONLY)                  -->
+        <!-- ===================================================================== -->
+        <rect x="20" y="324" width="1020" height="58" rx="8" fill="#fff8eb" stroke="#b45309" stroke-width="1.8" stroke-dasharray="7,4"/>
+        <rect x="36" y="314" width="388" height="20" rx="4" fill="#b45309"/>
+        <text x="230" y="328" fill="#ffffff" font-size="11" font-family="ui-monospace, Consolas, monospace" font-weight="700" text-anchor="middle" letter-spacing="0.05em">CONTRACT v1 · ĐỊNH DANH THEO SITE VÀ EXECUTION</text>
+
+        <text x="190" y="352" fill="#92400e" font-size="11.5" font-family="ui-monospace, Consolas, monospace" font-weight="700" text-anchor="middle">1. SyncLocationCatalog</text>
+        <text x="190" y="368" fill="#78350f" font-size="11" text-anchor="middle">site_id + location_id (REST)</text>
+
+        <text x="530" y="352" fill="#92400e" font-size="11.5" font-family="ui-monospace, Consolas, monospace" font-weight="700" text-anchor="middle">2. wms.job.commands · Kafka</text>
+        <text x="530" y="368" fill="#78350f" font-size="11" text-anchor="middle">EXPLICIT_PLAN · GOAL_BASED có ủy quyền</text>
+
+        <text x="875" y="352" fill="#92400e" font-size="11.5" font-family="ui-monospace, Consolas, monospace" font-weight="700" text-anchor="middle">3. wcs.job.events · Kafka</text>
+        <text x="875" y="368" fill="#78350f" font-size="11" text-anchor="middle">Tiến độ · Hoàn tất · Đối soát</text>
+
+        <!-- ===================================================================== -->
+        <!-- LAYER 3 CONTAINER: GO WCS (DOWNSTREAM - HOW)                          -->
+        <!-- ===================================================================== -->
+        <rect x="20" y="410" width="1200" height="288" rx="8" fill="#fff7f5" stroke="#bf4520" stroke-width="1.4"/>
+        <rect x="36" y="400" width="510" height="20" rx="4" fill="#bf4520"/>
+        <text x="291" y="414" fill="#ffffff" font-size="11" font-family="ui-monospace, Consolas, monospace" font-weight="700" text-anchor="middle" letter-spacing="0.06em">TẦNG 3 · GO WCS ĐIỀU PHỐI VÀ PHỤC HỒI</text>
+        <text x="1204" y="426" fill="#bf4520" font-size="11" font-family="ui-monospace, Consolas, monospace" text-anchor="end">Một bên điều phối trong mỗi vùng</text>
+
+        <!-- Sub-container: Go Binary 4 Internal Layers -->
+        <rect x="38" y="434" width="884" height="250" rx="7" fill="#ffffff" stroke="#d9b4a8" stroke-width="1"/>
+
+        <!-- 3.1 Northbound Integration -->
+        <rect x="54" y="446" width="852" height="52" rx="6" fill="#fcfcfd" stroke="#3b475c" stroke-width="1.2"/>
+        <text x="70" y="467" fill="#222736" font-size="12.5" font-weight="700">3.1 Lớp Tích Hợp (Northbound Integration)</text>
+        <text x="70" y="486" fill="#4f5d75" font-size="11.5">REST cho M1 · Kafka khi tích hợp WMS · Inbox / Outbox / DLQ · Chống lặp theo ID · Phân quyền theo kho</text>
+
+        <!-- 3.2 Declarative Model -->
+        <rect x="54" y="518" width="406" height="84" rx="6" fill="#fcfcfd" stroke="#3b475c" stroke-width="1.2"/>
+        <text x="70" y="538" fill="#222736" font-size="12.5" font-weight="700">3.2 Mô Hình Khai Báo (Dữ Liệu, Không Code)</text>
+        <text x="70" y="556" fill="#4f5d75" font-size="11.5">• sites · operational_areas · map_versions · sub_maps (0D/1D/2D/3D)</text>
+        <text x="70" y="572" fill="#4f5d75" font-size="11.5">• nodes · edges · stations · topology_links · traffic_zones</text>
+        <text x="70" y="589" fill="#bf4520" font-size="11.5" font-weight="600">• Binding theo phiên bản · Thiết bị và khả năng</text>
+
+        <!-- 3.3 Core Execution & Traffic (FOCAL BOX) -->
+        <rect x="492" y="518" width="414" height="84" rx="6" fill="#fff0eb" stroke="#bf4520" stroke-width="1.8"/>
+        <text x="508" y="538" fill="#bf4520" font-size="12.5" font-weight="700">3.3 Thực thi, tài nguyên và bàn giao</text>
+        <text x="508" y="556" fill="#222736" font-size="11.5">• Job → Step → Command · Ghi lý do chờ và thời điểm bắt đầu</text>
+        <text x="508" y="572" fill="#222736" font-size="11.5">• PostgreSQL cấp quyền dùng máy, cổng và vùng độc quyền</text>
+        <text x="508" y="589" fill="#222736" font-size="11.5">• Xác nhận hai phía · Phục hồi theo trạng thái thiết bị</text>
+
+        <!-- 3.4 Southbound Device Layer -->
+        <rect x="54" y="622" width="852" height="50" rx="6" fill="#f0fdfa" stroke="#0f766e" stroke-width="1.3"/>
+        <text x="70" y="643" fill="#0f766e" font-size="12.5" font-weight="700">3.4 Device Gateway · Adapter theo giao thức và chế độ điều phối</text>
+        <text x="70" y="661" fill="#334155" font-size="11.5">DIRECT do WCS điều phối · FLEET_MANAGER giao mục tiêu cho hệ thống hãng đã xác minh · SIM để kiểm thử</text>
+
+        <!-- Internal Go WCS Arrows -->
+        <line x1="257" y1="498" x2="257" y2="516" stroke="#3b475c" stroke-width="1.3" marker-end="url(#arr-ink)"/>
+        <line x1="699" y1="498" x2="699" y2="516" stroke="#bf4520" stroke-width="1.5" marker-start="url(#arr-ink-start)" marker-end="url(#arr-accent)"/>
+        <line x1="492" y1="560" x2="462" y2="560" stroke="#3b475c" stroke-width="1.3" marker-end="url(#arr-ink)"/>
+        <line x1="699" y1="602" x2="699" y2="620" stroke="#0f766e" stroke-width="1.5" marker-start="url(#arr-teal-start)" marker-end="url(#arr-teal)"/>
+
+        <!-- Right Infra Column inside Layer 3 -->
+        <rect x="942" y="434" width="260" height="250" rx="7" fill="#f8fafc" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,3"/>
+        <text x="1072" y="454" fill="#222736" font-size="12" font-family="ui-monospace, Consolas, monospace" font-weight="700" text-anchor="middle">HẠ TẦNG WCS · THEO GIAI ĐOẠN</text>
+
+        <rect x="958" y="466" width="228" height="44" rx="5" fill="#ffffff" stroke="#4f5d75" stroke-width="1"/>
+        <text x="1072" y="484" fill="#222736" font-size="12" font-weight="700" text-anchor="middle">PostgreSQL · Nguồn quyết định</text>
+        <text x="1072" y="501" fill="#4f5d75" font-size="10.5" text-anchor="middle">Job · Lease · Runtime · Outbox</text>
+
+        <rect x="958" y="520" width="228" height="42" rx="5" fill="#ffffff" stroke="#4f5d75" stroke-width="1"/>
+        <text x="1072" y="538" fill="#222736" font-size="12" font-weight="700" text-anchor="middle">Redis · Tùy chọn</text>
+        <text x="1072" y="554" fill="#4f5d75" font-size="10.5" text-anchor="middle">Cache và heartbeat</text>
+
+        <rect x="958" y="572" width="228" height="42" rx="5" fill="#ffffff" stroke="#4f5d75" stroke-width="1"/>
+        <text x="1072" y="590" fill="#222736" font-size="12" font-weight="700" text-anchor="middle">Kafka · Tích hợp WMS</text>
+        <text x="1072" y="606" fill="#4f5d75" font-size="10.5" text-anchor="middle">Hai topic theo execution_id</text>
+
+        <rect x="958" y="624" width="228" height="46" rx="5" fill="#ffffff" stroke="#4f5d75" stroke-width="1"/>
+        <text x="1072" y="642" fill="#222736" font-size="12" font-weight="700" text-anchor="middle">MQTT · Theo adapter</text>
+        <text x="1072" y="658" fill="#4f5d75" font-size="10.5" text-anchor="middle">Lệnh · Phản hồi · Telemetry</text>
+
+        <!-- Go Binary <-> Infra arrow -->
+        <line x1="922" y1="558" x2="940" y2="558" stroke="#3b475c" stroke-width="1.5" marker-start="url(#arr-ink-start)" marker-end="url(#arr-ink)"/>
+
+        <!-- ===================================================================== -->
+        <!-- LAYER 4 CONTAINER: FIELD HARDWARE & VIRTUAL SIMULATORS                -->
+        <!-- ===================================================================== -->
+        <rect x="20" y="750" width="1200" height="108" rx="8" fill="#f0fdfa" stroke="#0f766e" stroke-width="1.2"/>
+        <rect x="36" y="740" width="446" height="20" rx="4" fill="#0f766e"/>
+        <text x="259" y="754" fill="#ffffff" font-size="11" font-family="ui-monospace, Consolas, monospace" font-weight="700" text-anchor="middle" letter-spacing="0.06em">TẦNG 4 · THIẾT BỊ HIỆN TRƯỜNG &amp; BỘ MÔ PHỎNG (SIM ↔ REAL)</text>
+
+        <rect x="44" y="774" width="266" height="68" rx="6" fill="#ffffff" stroke="#0f766e" stroke-width="1.2"/>
+        <text x="177" y="796" fill="#222736" font-size="13" font-weight="700" text-anchor="middle">Mô phỏng Tower M1</text>
+        <text x="177" y="814" fill="#4f5d75" font-size="11.5" text-anchor="middle">Hiện tại chạy cùng WCS</text>
+        <text x="177" y="831" fill="#0f766e" font-size="10.5" font-family="ui-monospace, Consolas, monospace" text-anchor="middle">Mục tiêu tách tiến trình để thử restart</text>
+
+        <rect x="334" y="774" width="272" height="68" rx="6" fill="#ffffff" stroke="#0f766e" stroke-width="1.2"/>
+        <text x="470" y="796" fill="#222736" font-size="13" font-weight="700" text-anchor="middle">PLC Tháp / Thang Nâng / Băng Tải</text>
+        <text x="470" y="814" fill="#4f5d75" font-size="11.5" text-anchor="middle">Siemens S7 · Modbus TCP · Cảm biến IO</text>
+        <text x="470" y="831" fill="#0f766e" font-size="10.5" font-family="ui-monospace, Consolas, monospace" text-anchor="middle">Bắt tay LifeCounter · haveCargo</text>
+
+        <rect x="630" y="774" width="280" height="68" rx="6" fill="#ffffff" stroke="#0f766e" stroke-width="1.2"/>
+        <text x="770" y="796" fill="#222736" font-size="13" font-weight="700" text-anchor="middle">Shuttle 4D · Dự kiến</text>
+        <text x="770" y="814" fill="#4f5d75" font-size="11.5" text-anchor="middle">Megvii cần xác minh API của TES</text>
+        <text x="770" y="831" fill="#0f766e" font-size="10.5" font-family="ui-monospace, Consolas, monospace" text-anchor="middle">Chưa xác nhận Hub thay TES</text>
+
+        <rect x="934" y="774" width="262" height="68" rx="6" fill="#ffffff" stroke="#0f766e" stroke-width="1.2"/>
+        <text x="1065" y="796" fill="#222736" font-size="13" font-weight="700" text-anchor="middle">Đội Xe AMR / AGV Mặt Sàn</text>
+        <text x="1065" y="814" fill="#4f5d75" font-size="11.5" text-anchor="middle">Fleet Manager hãng hoặc Direct VDA5050</text>
+        <text x="1065" y="831" fill="#0f766e" font-size="10.5" font-family="ui-monospace, Consolas, monospace" text-anchor="middle">Nghiệm thu từng adapter</text>
+
+        <!-- ===================================================================== -->
+        <!-- CROSS-LAYER ARROWS (CLEAN ORTHOGONAL ROUTING)                         -->
+        <!-- ===================================================================== -->
+
+        <!-- 1. Menu Kho (WMS) -> WMS Core -->
+        <line x1="209" y1="108" x2="209" y2="174" stroke="#1e7a46" stroke-width="1.8" marker-end="url(#arr-green)"/>
+        <rect x="132" y="133" width="154" height="18" rx="3" fill="#ffffff"/>
+        <text x="209" y="145" fill="#1e7a46" font-size="10.5" font-family="ui-monospace, Consolas, monospace" font-weight="600" text-anchor="middle">REST /api/wms/*</text>
+
+        <!-- 2. Monitor (Read-only) -> WMS (left) & WCS (right bypass) -->
+        <path d="M 520 108 L 520 144 L 310 144 L 310 174" fill="none" stroke="#6d28d9" stroke-width="1.3" stroke-dasharray="4,3" marker-end="url(#arr-ink)"/>
+        <text x="418" y="139" fill="#5b21b6" font-size="10" font-family="ui-monospace, Consolas, monospace" text-anchor="middle">Đọc tồn kho</text>
+
+        <path d="M 650 108 L 650 144 L 1074 144 L 1074 408" fill="none" stroke="#6d28d9" stroke-width="1.3" stroke-dasharray="4,3" marker-end="url(#arr-ink)"/>
+        <rect x="756" y="133" width="224" height="18" rx="3" fill="#ffffff"/>
+        <text x="868" y="145" fill="#5b21b6" font-size="10" font-family="ui-monospace, Consolas, monospace" text-anchor="middle">Đọc bản đồ &amp; xe (MQTT WS)</text>
+
+        <!-- 3. Menu Điều Khiển (WCS) -> Direct right bus into WCS (bypasses WMS completely!) -->
+        <path d="M 1138 108 L 1138 408" fill="none" stroke="#bf4520" stroke-width="1.8" marker-end="url(#arr-accent)"/>
+        <rect x="1086" y="232" width="128" height="34" rx="4" fill="#fff7f5" stroke="#bf4520" stroke-width="0.9"/>
+        <text x="1150" y="247" fill="#bf4520" font-size="10.5" font-family="ui-monospace, Consolas, monospace" font-weight="700" text-anchor="middle">REST /api/wcs/*</text>
+        <text x="1150" y="261" fill="#4f5d75" font-size="9.5" font-family="ui-monospace, Consolas, monospace" text-anchor="middle">Verify JWT RS256</text>
+
+        <!-- 4. WMS <-> Boundary <-> WCS (3 bridges) -->
+        <!-- Bridge 1: SyncLocationCatalog (WMS -> WCS) -->
+        <line x1="190" y1="298" x2="190" y2="322" stroke="#b45309" stroke-width="1.7" marker-end="url(#arr-amber)"/>
+        <line x1="190" y1="382" x2="190" y2="408" stroke="#b45309" stroke-width="1.7" marker-end="url(#arr-amber)"/>
+
+        <!-- Bridge 2: Commands (WMS -> WCS) -->
+        <line x1="530" y1="298" x2="530" y2="322" stroke="#b45309" stroke-width="1.9" marker-end="url(#arr-amber)"/>
+        <line x1="530" y1="382" x2="530" y2="408" stroke="#b45309" stroke-width="1.9" marker-end="url(#arr-amber)"/>
+
+        <!-- Bridge 3: Events (WCS -> WMS) -->
+        <line x1="875" y1="410" x2="875" y2="384" stroke="#b45309" stroke-width="1.9" marker-end="url(#arr-amber)"/>
+        <line x1="875" y1="324" x2="875" y2="300" stroke="#b45309" stroke-width="1.9" marker-end="url(#arr-amber)"/>
+
+        <!-- 5. Layer 3 (Southbound) <-> Layer 4 (Hardware & Simulator) -->
+        <!-- SIM -->
+        <line x1="177" y1="672" x2="177" y2="748" stroke="#0f766e" stroke-width="1.6" marker-start="url(#arr-teal-start)" marker-end="url(#arr-teal)"/>
+        <rect x="112" y="707" width="130" height="18" rx="3" fill="#ffffff"/>
+        <text x="177" y="719" fill="#0f766e" font-size="10.5" font-family="ui-monospace, Consolas, monospace" font-weight="600" text-anchor="middle">VirtualTower · SIM</text>
+
+        <!-- PLC Tower -->
+        <line x1="470" y1="672" x2="470" y2="748" stroke="#0f766e" stroke-width="1.6" marker-start="url(#arr-teal-start)" marker-end="url(#arr-teal)"/>
+        <rect x="380" y="707" width="180" height="18" rx="3" fill="#ffffff"/>
+        <text x="470" y="719" fill="#0f766e" font-size="10.5" font-family="ui-monospace, Consolas, monospace" font-weight="600" text-anchor="middle">Modbus TCP / Siemens S7</text>
+
+        <!-- Shuttle -->
+        <line x1="770" y1="672" x2="770" y2="748" stroke="#0f766e" stroke-width="1.6" marker-start="url(#arr-teal-start)" marker-end="url(#arr-teal)"/>
+        <rect x="655" y="707" width="230" height="18" rx="3" fill="#ffffff"/>
+        <text x="770" y="719" fill="#0f766e" font-size="10.5" font-family="ui-monospace, Consolas, monospace" font-weight="600" text-anchor="middle">Theo hợp đồng của hãng</text>
+
+        <!-- AMR (routes from 3.4 right edge cleanly down to AMR box) -->
+        <path d="M 880 672 L 880 716 L 1065 716 L 1065 748" fill="none" stroke="#0f766e" stroke-width="1.6" marker-start="url(#arr-teal-start)" marker-end="url(#arr-teal)"/>
+        <rect x="975" y="707" width="176" height="18" rx="3" fill="#ffffff"/>
+        <text x="1063" y="719" fill="#0f766e" font-size="10.5" font-family="ui-monospace, Consolas, monospace" font-weight="600" text-anchor="middle">VDA5050 / Fleet REST</text>
+      </svg>
+    </div>
+
+    <div class="legend">
+      <span class="legend-item"><span class="sw" style="background:#f4f8fc; border:1.5px solid #1d5fa7;"></span> Tầng 1 · Giao diện Web hợp nhất</span>
+      <span class="legend-item"><span class="sw" style="background:#f3faf5; border:1.5px solid #1e7a46;"></span> Tầng 2 · WMS (Quản lý hàng &amp; tồn kho)</span>
+      <span class="legend-item"><span class="sw" style="background:#fff8eb; border:1.5px dashed #b45309;"></span> Biên giới Hợp đồng chung (3 điểm nối)</span>
+      <span class="legend-item"><span class="sw" style="background:#fff0eb; border:1.5px solid #bf4520;"></span> Tầng 3 · Go WCS (Điều phối &amp; bản đồ máy)</span>
+      <span class="legend-item"><span class="sw" style="background:#f0fdfa; border:1.5px solid #0f766e;"></span> Tầng 4 · Thiết bị hiện trường &amp; Simulator</span>
+      <span class="legend-item">Tower M1 · Hoàn tất vận chuyển và xác nhận xuất là hai mốc riêng.</span>
+    </div>
+
+    <section class="notes">
+      <h2>Ví dụ xuất khay B nằm sau khay A</h2>
+      <div class="grid">
+        <article><h3>1 · WMS giữ chỗ</h3><p>WMS chọn khay B, giữ ô đệm cho A và cổng xuất. Steel Plate gửi EXPLICIT_PLAN với các lần chuyển theo vị trí logic.</p></article>
+        <article><h3>2 · WCS vận chuyển</h3><p>WCS cố định phiên bản bản đồ và cấp máy. Nếu mất liên lạc sau khi nhấc A, hệ thống giữ quyền dùng máy và đối chiếu khay trước khi tiếp tục.</p></article>
+        <article><h3>3 · WMS xác nhận xuất</h3><p>WCS báo B đã đến cổng. WMS chờ bằng chứng nhận hàng trước khi kết sổ. Phản hồi lặp chỉ có hiệu lực một lần.</p></article>
+      </div>
+      <h2>Phạm vi triển khai</h2>
+      <p><strong>Đã có trong mã nguồn</strong> · Go, PostgreSQL, DirectStoragePlanner, VirtualTower và luồng phục hồi khi khởi động.</p>
+      <p><strong>Cần nghiệm thu</strong> · Chờ cổng, bàn giao hai phía, phục hồi qua restart và mô phỏng độc lập. Sau đó mới tích hợp WMS thật và thiết bị theo từng công trình.</p>
+      <p><a href="01_SYSTEM_ARCHITECTURE.html#acceptance">Xem các tình huống nghiệm thu Tower M1 →</a></p>
+    </section>
+    <footer>
+      <span>warehouse_wcs · Tổng quan hệ thống</span>
+      <span>Thiết kế đích · Tower M1 trước, Shuttle sau</span>
+    </footer>
+  </div>
+</body>
+</html>

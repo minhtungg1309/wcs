@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>warehouse_wcs — Kiến Trúc Hệ Thống Go Modular Monolith</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper: #f5f5f5; --color-ink: #2d3142; --color-muted: #4f5d75;
+      --color-soft: #5a6580; --color-rule: rgba(45,49,66,0.12); --color-rule-solid: #bfc0c0;
+      --color-accent: #bf4520; --color-accent-tint: rgba(191,69,32,0.08); --color-link: #2e5aa8;
+      --font-sans: 'Be Vietnam Pro', system-ui, sans-serif;
+      --font-serif: 'Instrument Serif', 'Noto Serif', Georgia, serif;
+      --font-mono: 'Geist Mono', ui-monospace, monospace;
+    }
+    body { font-family: var(--font-sans); background: var(--color-paper); color: var(--color-ink); padding: 2.5rem 2rem 4rem; line-height: 1.5; }
+    .frame { max-width: 1200px; width: 100%; margin: 0 auto; }
+    header { border-bottom: 1px solid var(--color-rule-solid); padding-bottom: 1.25rem; margin-bottom: 2rem; }
+    .eyebrow { font-family: var(--font-mono); font-size: 0.68rem; letter-spacing: 0.16em; text-transform: uppercase; color: var(--color-muted); margin-bottom: 0.5rem; }
+    h1 { font-family: var(--font-serif); font-size: clamp(1.85rem, 2.8vw + 0.75rem, 2.45rem); font-weight: 400; line-height: 1.15; margin-bottom: 0.6rem; }
+    .subtitle { font-size: 0.92rem; color: var(--color-muted); max-width: 84ch; }
+    .diagram-container { width: 100%; overflow-x: auto; margin-bottom: 1.25rem; }
+    svg { width: 100%; min-width: 1160px; display: block; }
+    .legend { display: flex; flex-wrap: wrap; gap: 1rem 2rem; padding: 0.85rem 0; border-top: 1px solid var(--color-rule); border-bottom: 1px solid var(--color-rule); font-family: var(--font-mono); font-size: 0.72rem; color: var(--color-muted); }
+    .legend-item { display: inline-flex; align-items: center; gap: 0.5rem; }
+    .swatch { width: 14px; height: 14px; border-radius: 3px; display: inline-block; }
+    .swatch-focal { background: var(--color-accent-tint); border: 1.2px solid var(--color-accent); }
+    .swatch-backend { background: #ffffff; border: 1px solid var(--color-ink); }
+    .swatch-store { background: rgba(45,49,66,0.05); border: 1px solid var(--color-muted); }
+    .swatch-ext { background: rgba(45,49,66,0.03); border: 1px solid rgba(45,49,66,0.30); }
+    footer { margin-top: 2rem; padding-top: 1rem; border-top: 1px solid var(--color-rule); font-family: var(--font-mono); font-size: 0.68rem; color: var(--color-soft); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem; }
+    .navlinks{display:flex;flex-wrap:wrap;gap:8px 20px;margin:0 0 18px;font:600 13px system-ui}
+    .navlinks a,.notes a{color:#205884;text-underline-offset:4px}
+    .notes{margin:24px 0;font:15px/1.55 system-ui;color:#27374a}
+    .notes h2{font-size:21px;margin:24px 0 12px}
+    .notes h3{margin:0 0 6px;font-size:16px}
+    .notes p{margin:0 0 8px}
+    .notes .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,265px),1fr));gap:18px}
+    .notes article{border-top:3px solid #14756c;padding:12px 0}
+    .notes article:nth-child(2){border-color:#b45309}
+    .notes article:nth-child(3){border-color:#42689a}
+    .notes details{padding:12px 0;border-bottom:1px solid #cdd5dd}
+    .notes summary{font-weight:600;cursor:pointer}
+    .notes details p{margin:10px 0 0}
+    .diagram-wrap,.diagram-container{scrollbar-color:#8ba1b7 #edf1f4}
+    @media(max-width:640px){body{padding:18px 12px}footer{flex-wrap:wrap;overflow-wrap:anywhere}.diagram-wrap{padding:4px}}
+    @media print{svg{min-width:0!important}.navlinks{display:none}.notes article{break-inside:avoid}}
+    svg a:hover rect,svg a:focus rect{stroke-width:3;stroke:#bf4520}
+    .legend a{color:#205884}
+    .notes code{font-size:.92em}
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <nav class="navlinks" aria-label="Tài liệu liên quan">
+      <a href="09_STEEL_PLATE_M1.html">Kho thép · Thử tháp M1</a>
+      <a href="00_OVERALL_ARCHITECTURE.html">00 · Tổng quan</a>
+      <a href="01_SYSTEM_ARCHITECTURE.html">01 · Bên trong WCS</a>
+      <a href="02_DATABASE_ERD.html">02 · Dữ liệu</a>
+      <a href="03_WMS_WCS_CONTRACT.md">03 · Contract v1</a>
+      <a href="08_MEGVII_FIELD_REVIEW.md">08 · Khảo sát Megvii</a>
+    </nav>
+    <header>
+      <p class="eyebrow">warehouse_wcs · Kiến trúc đích · Go modular monolith</p>
+      <h1>Kiến trúc nội bộ WCS</h1>
+      <p class="subtitle">Theo dõi một yêu cầu từ lúc tiếp nhận đến khi thiết bị phản hồi. <strong>Execution Engine</strong> là nơi duy nhất quyết định chuyển trạng thái. Chọn một khối để mở bảng liên quan trong ERD đích.</p>
+    </header>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 1160 628" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="01-system-architecture-title 01-system-architecture-desc">
+<title id="01-system-architecture-title">Kiến trúc nội bộ WCS</title>
+<desc id="01-system-architecture-desc">Luồng từ tiếp nhận qua thực thi đến adapter, cùng các nhánh lập kế hoạch, ghi nhận bằng chứng và phục hồi trong WCS.</desc>
+<defs><marker id="flow" viewBox="0 0 8 8" markerWidth="7" markerHeight="7" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8 Z" fill="#4f5d75"/></marker>
+<marker id="main" viewBox="0 0 8 8" markerWidth="7" markerHeight="7" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8 Z" fill="#bf4520"/></marker></defs>
+<rect x="2" y="2" width="1156" height="624" rx="14" fill="#f3f5f6" stroke="#b7c4cc" stroke-dasharray="5 5"/>
+<text x="190" y="34" font-family="Consolas,monospace" text-anchor="middle" font-size="13" font-weight="700" letter-spacing="1.2" fill="#4f5d75">LẬP KẾ HOẠCH</text>
+<text x="580" y="34" font-family="Consolas,monospace" text-anchor="middle" font-size="13" font-weight="700" letter-spacing="1.2" fill="#4f5d75">ĐIỀU KHIỂN THỰC THI</text>
+<text x="970" y="34" font-family="Consolas,monospace" text-anchor="middle" font-size="13" font-weight="700" letter-spacing="1.2" fill="#4f5d75">TRẠNG THÁI VÀ BẰNG CHỨNG</text>
+<line x1="580" y1="196" x2="580" y2="252" stroke="#bf4520" stroke-width="2" marker-end="url(#main)"/>
+<line x1="580" y1="390" x2="580" y2="446" stroke="#bf4520" stroke-width="2" marker-end="url(#main)"/>
+<line x1="190" y1="196" x2="190" y2="252" stroke="#4f5d75" stroke-width="1.5" marker-end="url(#flow)"/>
+<line x1="352" y1="321" x2="416" y2="321" stroke="#4f5d75" stroke-width="1.5" marker-end="url(#flow)"/>
+<path d="M352 515 H377 Q385 515 385 507 V366 Q385 358 393 358 H416" fill="none" stroke="#4f5d75" stroke-width="1.5" marker-end="url(#flow)"/>
+<line x1="970" y1="446" x2="970" y2="390" stroke="#4f5d75" stroke-width="1.5" marker-end="url(#flow)"/>
+<line x1="742" y1="515" x2="806" y2="515" stroke="#4f5d75" stroke-width="1.5" marker-end="url(#flow)"/>
+<line x1="808" y1="321" x2="744" y2="321" stroke="#4f5d75" stroke-width="1.5" marker-end="url(#flow)"/>
+<line x1="742" y1="125" x2="806" y2="125" stroke="#4f5d75" stroke-width="1.5" marker-end="url(#flow)"/>
+<line x1="970" y1="196" x2="970" y2="252" stroke="#4f5d75" stroke-width="1.5" marker-end="url(#flow)"/>
+<path d="M742 283 H767 Q775 283 775 275 V168 Q775 160 783 160 H806" fill="none" stroke="#4f5d75" stroke-width="1.5" marker-end="url(#flow)"/>
+<a href="02_DATABASE_ERD.html?schema=target#location_bindings" aria-label="Bản đồ và vị trí · location_bindings"><g>
+<rect x="28" y="56" width="324" height="140" rx="9" fill="#ffffff" stroke="#33577a" stroke-width="1"/>
+<text x="46" y="86" fill="#33577a" font-family="Consolas, sans-serif" font-size="14" font-weight="700">02</text>
+<text x="81" y="87" fill="#24344a" font-family="Segoe UI, sans-serif" font-size="18" font-weight="650">Bản đồ và vị trí</text>
+<text x="46" y="118" fill="#34465b" font-family="Segoe UI, sans-serif" font-size="14" font-weight="400">Cố định phiên bản theo job</text>
+<text x="46" y="140" fill="#34465b" font-family="Segoe UI, sans-serif" font-size="14" font-weight="400">Ánh xạ vị trí sang địa chỉ máy</text>
+<text x="46" y="175" fill="#33577a" font-family="Consolas, sans-serif" font-size="13" font-weight="600">location_bindings  ↗</text>
+</g></a>
+<a href="02_DATABASE_ERD.html?schema=target#wcs_inbox" aria-label="Tiếp nhận yêu cầu · wcs_inbox"><g>
+<rect x="418" y="56" width="324" height="140" rx="9" fill="#ffffff" stroke="#33577a" stroke-width="1"/>
+<text x="436" y="86" fill="#33577a" font-family="Consolas, sans-serif" font-size="14" font-weight="700">01</text>
+<text x="471" y="87" fill="#24344a" font-family="Segoe UI, sans-serif" font-size="18" font-weight="650">Tiếp nhận yêu cầu</text>
+<text x="436" y="118" fill="#34465b" font-family="Segoe UI, sans-serif" font-size="14" font-weight="400">Kiểm tra ID, nội dung và phạm vi</text>
+<text x="436" y="140" fill="#34465b" font-family="Segoe UI, sans-serif" font-size="14" font-weight="400">REST cho M1 · Kafka khi tích hợp</text>
+<text x="436" y="175" fill="#33577a" font-family="Consolas, sans-serif" font-size="13" font-weight="600">wcs_inbox  ↗</text>
+</g></a>
+<a href="02_DATABASE_ERD.html?schema=target#resource_leases" aria-label="PostgreSQL · wcs · resource_leases"><g>
+<rect x="808" y="56" width="324" height="140" rx="9" fill="#e7f3f1" stroke="#136962" stroke-width="1"/>
+<text x="826" y="86" fill="#136962" font-family="Consolas, sans-serif" font-size="14" font-weight="700">DB</text>
+<text x="861" y="87" fill="#24344a" font-family="Segoe UI, sans-serif" font-size="18" font-weight="650">PostgreSQL · wcs</text>
+<text x="826" y="118" fill="#34465b" font-family="Segoe UI, sans-serif" font-size="14" font-weight="400">Ghi trạng thái và outbox cùng lúc</text>
+<text x="826" y="140" fill="#34465b" font-family="Segoe UI, sans-serif" font-size="14" font-weight="400">Ràng buộc quyền dùng tài nguyên</text>
+<text x="826" y="175" fill="#136962" font-family="Consolas, sans-serif" font-size="13" font-weight="600">resource_leases  ↗</text>
+</g></a>
+<a href="02_DATABASE_ERD.html?schema=target#step_dependencies" aria-label="Lập kế hoạch · step_dependencies"><g>
+<rect x="28" y="250" width="324" height="140" rx="9" fill="#ffffff" stroke="#33577a" stroke-width="1"/>
+<text x="46" y="280" fill="#33577a" font-family="Consolas, sans-serif" font-size="14" font-weight="700">04</text>
+<text x="81" y="281" fill="#24344a" font-family="Segoe UI, sans-serif" font-size="18" font-weight="650">Lập kế hoạch</text>
+<text x="46" y="312" fill="#34465b" font-family="Segoe UI, sans-serif" font-size="14" font-weight="400">Tách movement thành các bước</text>
+<text x="46" y="334" fill="#34465b" font-family="Segoe UI, sans-serif" font-size="14" font-weight="400">Phụ thuộc hoàn tất hoặc sự kiện</text>
+<text x="46" y="369" fill="#33577a" font-family="Consolas, sans-serif" font-size="13" font-weight="600">step_dependencies  ↗</text>
+</g></a>
+<a href="02_DATABASE_ERD.html?schema=target#execution_jobs" aria-label="Execution Engine · execution_jobs"><g>
+<rect x="418" y="250" width="324" height="140" rx="9" fill="#fff1e9" stroke="#bf4520" stroke-width="2"/>
+<text x="436" y="280" fill="#bf4520" font-family="Consolas, sans-serif" font-size="14" font-weight="700">03</text>
+<text x="471" y="281" fill="#24344a" font-family="Segoe UI, sans-serif" font-size="18" font-weight="650">Execution Engine</text>
+<text x="436" y="312" fill="#34465b" font-family="Segoe UI, sans-serif" font-size="14" font-weight="400">Job → Step → Command</text>
+<text x="436" y="334" fill="#34465b" font-family="Segoe UI, sans-serif" font-size="14" font-weight="400">Bàn giao và chuyển trạng thái</text>
+<text x="436" y="369" fill="#bf4520" font-family="Consolas, sans-serif" font-size="13" font-weight="600">execution_jobs  ↗</text>
+</g></a>
+<a href="02_DATABASE_ERD.html?schema=target#reconciliation_cases" aria-label="Giám sát và phục hồi · reconciliation_cases"><g>
+<rect x="808" y="250" width="324" height="140" rx="9" fill="#ffffff" stroke="#136962" stroke-width="1"/>
+<text x="826" y="280" fill="#136962" font-family="Consolas, sans-serif" font-size="14" font-weight="700">08</text>
+<text x="861" y="281" fill="#24344a" font-family="Segoe UI, sans-serif" font-size="18" font-weight="650">Giám sát và phục hồi</text>
+<text x="826" y="312" fill="#34465b" font-family="Segoe UI, sans-serif" font-size="14" font-weight="400">Đối chiếu lệnh, khay và thiết bị</text>
+<text x="826" y="334" fill="#34465b" font-family="Segoe UI, sans-serif" font-size="14" font-weight="400">Giữ tài nguyên khi thiếu bằng chứng</text>
+<text x="826" y="369" fill="#136962" font-family="Consolas, sans-serif" font-size="13" font-weight="600">reconciliation_cases  ↗</text>
+</g></a>
+<a href="02_DATABASE_ERD.html?schema=target#step_waits" aria-label="Cấp máy và điều phối · step_waits"><g>
+<rect x="28" y="444" width="324" height="140" rx="9" fill="#ffffff" stroke="#33577a" stroke-width="1"/>
+<text x="46" y="474" fill="#33577a" font-family="Consolas, sans-serif" font-size="14" font-weight="700">05</text>
+<text x="81" y="475" fill="#24344a" font-family="Segoe UI, sans-serif" font-size="18" font-weight="650">Cấp máy và điều phối</text>
+<text x="46" y="506" fill="#34465b" font-family="Segoe UI, sans-serif" font-size="14" font-weight="400">Chọn máy theo khả năng và vùng</text>
+<text x="46" y="528" fill="#34465b" font-family="Segoe UI, sans-serif" font-size="14" font-weight="400">Xin lease, ghi lý do chờ của bước</text>
+<text x="46" y="563" fill="#33577a" font-family="Consolas, sans-serif" font-size="13" font-weight="600">step_waits  ↗</text>
+</g></a>
+<a href="02_DATABASE_ERD.html?schema=target#command_receipts" aria-label="Device Gateway · command_receipts"><g>
+<rect x="418" y="444" width="324" height="140" rx="9" fill="#ffffff" stroke="#33577a" stroke-width="1"/>
+<text x="436" y="474" fill="#33577a" font-family="Consolas, sans-serif" font-size="14" font-weight="700">07</text>
+<text x="471" y="475" fill="#24344a" font-family="Segoe UI, sans-serif" font-size="18" font-weight="650">Device Gateway</text>
+<text x="436" y="506" fill="#34465b" font-family="Segoe UI, sans-serif" font-size="14" font-weight="400">Gửi lệnh và truy vấn qua adapter</text>
+<text x="436" y="528" fill="#34465b" font-family="Segoe UI, sans-serif" font-size="14" font-weight="400">M1 dùng VirtualTower trong Go</text>
+<text x="436" y="563" fill="#33577a" font-family="Consolas, sans-serif" font-size="13" font-weight="600">command_receipts  ↗</text>
+</g></a>
+<a href="02_DATABASE_ERD.html?schema=target#load_unit_runtime" aria-label="Trạng thái thiết bị · load_unit_runtime"><g>
+<rect x="808" y="444" width="324" height="140" rx="9" fill="#ffffff" stroke="#136962" stroke-width="1"/>
+<text x="826" y="474" fill="#136962" font-family="Consolas, sans-serif" font-size="14" font-weight="700">06</text>
+<text x="861" y="475" fill="#24344a" font-family="Segoe UI, sans-serif" font-size="18" font-weight="650">Trạng thái thiết bị</text>
+<text x="826" y="506" fill="#34465b" font-family="Segoe UI, sans-serif" font-size="14" font-weight="400">Quan sát máy và nơi giữ khay</text>
+<text x="826" y="528" fill="#34465b" font-family="Segoe UI, sans-serif" font-size="14" font-weight="400">Phát hiện mâu thuẫn khi kết nối lại</text>
+<text x="826" y="563" fill="#136962" font-family="Consolas, sans-serif" font-size="13" font-weight="600">load_unit_runtime  ↗</text>
+</g></a>
+</svg>
+    </div>
+
+    <div class="legend">
+      <span class="legend-item" style="color:#ad3f19">━━▶ Luồng phát lệnh</span>
+      <span class="legend-item">━━▶ Dữ liệu đầu vào, ghi nhận và phản hồi</span>
+      <span class="legend-item">↗ Mở bảng trong thiết kế đích</span>
+      <a href="02_DATABASE_ERD.html?schema=current#execution_jobs">Xem 25 bảng hiện hành</a>
+    </div>
+
+    <section class="notes" id="acceptance">
+      <h2>Ba giao dịch của một lần chuyển khay</h2>
+      <div class="grid">
+        <article><h3>01 · Chấp nhận kế hoạch</h3><p>Chống lặp trong inbox, cố định phiên bản bản đồ, lưu job, movement, step và sự kiện chấp nhận. Cùng ID nhưng khác nội dung phải bị từ chối.</p></article>
+        <article><h3>02 · Cấp quyền trước khi gửi</h3><p>Khóa bước, kiểm tra trạng thái job và cấp lease. Ghi lệnh DISPATCHING rồi commit trước khi gọi adapter. Khi gửi lại, giữ nguyên ID lệnh.</p></article>
+        <article><h3>03 · Xử lý phản hồi</h3><p>Kiểm tra máy và mã lệnh, lưu bằng chứng rồi cập nhật bước, vị trí khay và outbox trong một giao dịch. Thiếu bằng chứng thì giữ máy để đối soát.</p></article>
+      </div>
+      <h2>Điều kiện nghiệm thu Tower M1</h2>
+      <div class="grid">
+        <article><h3>Đã có trong code</h3><p>DirectStoragePlanner lập bước cho tháp. VirtualTower chạy cùng WCS. Engine có luồng cấp máy, ghi lệnh và truy vấn trạng thái khi khởi động.</p></article>
+        <article><h3>Cần hoàn thiện cho M1</h3><p>Ghi lý do chờ, xử lý phản hồi đồng thời, xác nhận bàn giao và chạy simulator độc lập để thử khởi động lại.</p></article>
+        <article><h3>Mở rộng sau M1</h3><p>Kiểm thử Kafka với WMS thử nghiệm. Đo chờ trạm, quãng đường rỗng và vòng chờ trước khi tối ưu phân xe Shuttle.</p></article>
+      </div>
+      <details open><summary>05 · Vì sao một bước chưa được cấp máy?</summary><p>Phân biệt máy bận, tài nguyên đang bị giữ và thiếu adapter. Ghi thời điểm bắt đầu khi nguyên nhân thay đổi. Một vòng quét mới không đặt lại thời gian chờ.</p></details>
+      <details><summary>03 + 06 · Có thể nhả cổng khi bên gửi báo xong?</summary><p>Giữ cổng khi chưa có bằng chứng từ phía nhận. Đối chiếu khay và hai bước trong station_flows. Mốc hoàn tất vận chuyển độc lập với việc WMS ghi nhận xuất.</p></details>
+      <details><summary>03 + 07 · Hai phản hồi hoàn tất đến cùng lúc</summary><p>Kiểm thử trên PostgreSQL với hai handler đồng thời. Chỉ một giao dịch được chuyển trạng thái và tạo sự kiện hoàn tất. ACK muộn không đưa lệnh đã xong về RUNNING.</p></details>
+      <details><summary>07 + 08 · WCS khởi động lại khi máy đang giữ khay</summary><p>Đối chiếu mã lệnh, máy, khay và quyền giữ tài nguyên. Nếu chưa xác định được kết quả, chuyển đối soát và giữ máy. Thử bằng simulator có vòng đời độc lập.</p></details>
+      <details><summary>05 + 07 · Megvii sẽ điều phối ở đâu?</summary><p>Mỗi vùng chỉ có một bên điều phối giao thông. TES có dữ liệu điều hướng và nhiệm vụ. Hub-Connecter có cấu hình kết nối thiết bị. Cần xác minh hợp đồng của hãng trước khi chọn điểm tích hợp.</p></details>
+      <p style="margin-top:16px"><a href="01_SYSTEM_ARCHITECTURE.md">Chi tiết trách nhiệm và luồng dữ liệu</a> · <a href="07_BANANA_MEGVII_REVIEW.md">Các ca kiểm thử từ Banana</a></p>
+    </section>
+    <footer>
+      <span>warehouse_wcs · Go modular monolith</span>
+      <span>Kiến trúc đích · 8 module logic</span>
+    </footer>
+  </div>
+</body>
+</html>

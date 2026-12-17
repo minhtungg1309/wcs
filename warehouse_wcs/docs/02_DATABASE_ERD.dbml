@@ -1,0 +1,594 @@
+// =============================================================================
+// WAREHOUSE WCS (Go) — Canonical Agnostic Database Schema (PostgreSQL 16 + TimescaleDB)
+// 35 Target Tables · 6 Domains · WMS-Agnostic · Device-Agnostic · Layout-Agnostic (0D/1D/2D/3D/Hybrid)
+// =============================================================================
+
+Project warehouse_wcs {
+  database_type: 'PostgreSQL'
+  Note: 'Standalone Go WCS Database (schema: wcs) — Target design, not deployed'
+}
+
+// ==========================================
+// 1. SITE, MAP, CATALOG & LOCATION BINDING (12)
+// ==========================================
+
+Table sites {
+  id uuid [pk]
+  external_site_id varchar(128) [unique, note: 'Nullable until paired with an external WMS/ERP; WCS runs standalone using site_code']
+  site_code varchar(100) [unique, not null]
+  name varchar(255) [not null]
+  environment varchar(24) [not null, default: 'SIMULATION', note: 'SIMULATION | PRODUCTION']
+  mode varchar(32) [not null, default: 'SIMULATION', note: 'SIMULATION | AUTO | MAINTENANCE']
+  status varchar(32) [not null, default: 'ACTIVE']
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
+}
+
+Table operational_areas {
+  id uuid [pk]
+  site_id uuid [not null, ref: > sites.id]
+  code varchar(64) [not null]
+  name varchar(255) [not null]
+  area_type varchar(32) [not null, note: 'DIRECT_STORAGE | SHUTTLE_GRID | FREE_SPACE | CONVEYOR_NETWORK | HYBRID']
+  dispatch_owner varchar(24) [not null, note: 'WCS | VENDOR. One authority per area']
+  workflow_strategy varchar(64) [note: 'Plugin workflow/dispatch strategy code for this area']
+  attributes jsonb [not null, default: '{}']
+  created_at timestamptz [not null]
+  indexes { (site_id, code) [unique] }
+}
+
+Table map_versions {
+  id uuid [pk]
+  site_id uuid [not null, ref: > sites.id]
+  revision bigint [not null]
+  catalog_revision bigint [not null, default: 0]
+  status varchar(16) [not null, note: 'DRAFT | PUBLISHED | RETIRED']
+  published_at timestamptz
+  created_at timestamptz [not null]
+  indexes { (site_id, revision) [unique] }
+}
+
+Table sub_maps {
+  id uuid [pk]
+  site_id uuid [not null, ref: > sites.id]
+  area_id uuid [not null, ref: > operational_areas.id]
+  map_version_id uuid [not null, ref: > map_versions.id]
+  code varchar(64) [not null]
+  floor_no int [not null, default: 1]
+  coordinate_system varchar(24) [not null, default: 'GRID_MM', note: 'SLOT_ADDRESS | LINEAR_1D | GRID_MM | CONTINUOUS_MM']
+  width_mm int [not null, default: 0]
+  height_mm int [not null, default: 0]
+  origin_x_mm int [not null, default: 0]
+  origin_y_mm int [not null, default: 0]
+  background_url varchar(512) [note: 'CAD/SLAM background image for 2D AMR editor']
+  attributes jsonb [not null, default: '{}']
+  is_active boolean [not null, default: true]
+  created_at timestamptz [not null]
+  indexes { (site_id, code, map_version_id) [unique] }
+}
+
+Table nodes {
+  id uuid [pk]
+  sub_map_id uuid [not null, ref: > sub_maps.id]
+  code varchar(64) [not null]
+  x int [not null]
+  y int [not null]
+  z int [not null, default: 0]
+  heading_deg smallint [not null, default: 0]
+  point_type varchar(32) [not null, note: 'STORAGE | ROUTE | TURN | WAIT | CHARGE | TRANSFER | HANDOFF | PARK']
+  required_capabilities text[] [not null, default: '{}']
+  attributes jsonb [not null, default: '{}', note: 'rail_type (1=main/2=sub), no_rotate, no_avoid, qr_code']
+  is_enabled boolean [not null, default: true]
+  indexes { (sub_map_id, code) [unique] }
+}
+
+Table edges {
+  id uuid [pk]
+  sub_map_id uuid [not null, ref: > sub_maps.id]
+  from_node_id uuid [not null, ref: > nodes.id]
+  to_node_id uuid [not null, ref: > nodes.id]
+  edge_type varchar(16) [not null, default: 'LINE', note: 'LINE | BEZIER | ARC']
+  distance_mm int [not null]
+  cost_weight int [not null, default: 100]
+  max_velocity_mms int
+  limit_weight_kg numeric(10,2)
+  required_capabilities text[] [not null, default: '{}']
+  control_points jsonb
+  attributes jsonb [not null, default: '{}']
+  is_enabled boolean [not null, default: true]
+  indexes { (sub_map_id, from_node_id, to_node_id) [unique] }
+}
+
+Table stations {
+  id uuid [pk]
+  site_id uuid [not null, ref: > sites.id]
+  area_id uuid [not null, ref: > operational_areas.id]
+  map_version_id uuid [not null, ref: > map_versions.id]
+  sub_map_id uuid [ref: > sub_maps.id]
+  node_id uuid [ref: > nodes.id]
+  code varchar(64) [not null]
+  station_type varchar(32) [not null, note: 'HANDOFF | BUFFER | ELEVATOR_PORT | CONVEYOR_PORT | CHARGE | WORKSTATION']
+  carry_mode varchar(24) [not null, default: 'CARRY_LOAD', note: 'CARRY_DEVICE | CARRY_LOAD']
+  capacity int [not null, default: 1]
+  attributes jsonb [not null, default: '{}']
+  status varchar(32) [not null, default: 'ACTIVE']
+  indexes { (map_version_id, code) [unique] }
+}
+
+Table topology_links {
+  id uuid [pk]
+  map_version_id uuid [not null, ref: > map_versions.id]
+  from_station_id uuid [not null, ref: > stations.id]
+  to_station_id uuid [not null, ref: > stations.id]
+  link_type varchar(32) [not null, note: 'VERTICAL_ELEVATOR | CONVEYOR_BRIDGE | AREA_GATE | RAMP']
+  required_capabilities text[] [not null, default: '{}']
+  travel_cost_ms int [not null, default: 5000]
+  bidirectional boolean [not null, default: true]
+  attributes jsonb [not null, default: '{}']
+  is_enabled boolean [not null, default: true]
+  indexes { (map_version_id, from_station_id, to_station_id, link_type) [unique] }
+}
+
+Table traffic_zones {
+  id uuid [pk]
+  map_version_id uuid [not null, ref: > map_versions.id]
+  sub_map_id uuid [ref: > sub_maps.id]
+  code varchar(64) [not null]
+  zone_type varchar(32) [not null, note: 'CAPACITY_LIMIT | SAFETY_INTERLOCK | EXCLUSIVE | NO_ENTRY']
+  max_devices int [not null, default: 1]
+  node_codes text[] [not null, default: '{}']
+  geometry jsonb [not null, default: '{}']
+  is_locked boolean [not null, default: false]
+  indexes { (map_version_id, code) [unique] }
+}
+
+Table location_catalog {
+  id uuid [pk]
+  site_id uuid [not null, ref: > sites.id]
+  external_location_id varchar(128) [not null, note: 'Immutable opaque ID synced from WMS']
+  location_code varchar(128) [not null]
+  location_type varchar(24) [not null, note: 'STORAGE | BUFFER | HANDOFF | FLOOR']
+  wms_enabled boolean [not null, default: true]
+  catalog_revision bigint [not null, default: 0]
+  metadata jsonb [not null, default: '{}']
+  synced_at timestamptz [not null]
+  indexes {
+    (site_id, external_location_id) [unique]
+    (site_id, id, external_location_id) [unique]
+    (site_id, location_code)
+  }
+}
+
+Table location_bindings {
+  id uuid [pk]
+  site_id uuid [not null, ref: > sites.id]
+  map_version_id uuid [not null, ref: > map_versions.id]
+  catalog_id uuid [note: 'Nullable until paired with WMS. Both external fields must be NULL or both present']
+  external_location_id varchar(128)
+  location_code varchar(128) [not null, note: 'Local WCS code unique within map version']
+  location_type varchar(24) [not null, default: 'STORAGE', note: 'STORAGE | BUFFER | HANDOFF | FLOOR']
+  binding_type varchar(24) [not null, note: 'DIRECT_ADDRESS | GRAPH_NODE | STATION | LANE_SLOT']
+  physical_slot_ref varchar(128) [not null, note: 'Unique physical destination in map_version']
+  area_id uuid [not null, ref: > operational_areas.id]
+  lane_code varchar(64)
+  depth_index smallint [not null, default: 1]
+  device_address jsonb [not null, default: '{}']
+  max_weight_kg numeric(10,2)
+  is_enabled boolean [not null, default: true]
+  updated_at timestamptz [not null]
+  indexes {
+    (map_version_id, external_location_id) [unique]
+    (map_version_id, location_code) [unique]
+    (map_version_id, physical_slot_ref) [unique]
+  }
+}
+
+Table binding_access_points {
+  id uuid [pk]
+  binding_id uuid [not null, ref: > location_bindings.id]
+  sub_map_id uuid [ref: > sub_maps.id]
+  access_node_id uuid [ref: > nodes.id, note: 'CHECK: access_node_id IS NOT NULL OR station_id IS NOT NULL']
+  station_id uuid [ref: > stations.id]
+  operation varchar(16) [not null, default: 'BOTH', note: 'PICK | PLACE | BOTH']
+  approach_dir smallint [not null, default: 0]
+  device_class varchar(32)
+  required_capabilities text[] [not null, default: '{}']
+  priority smallint [not null, default: 1]
+  is_enabled boolean [not null, default: true]
+}
+
+// ==========================================
+// 2. DEVICE MANAGEMENT & RUNTIME (3)
+// ==========================================
+
+Table devices {
+  id uuid [pk]
+  site_id uuid [not null, ref: > sites.id]
+  area_id uuid [not null, ref: > operational_areas.id]
+  sn varchar(64) [unique, not null]
+  name varchar(128) [not null]
+  device_class varchar(32) [not null, note: 'CARRIER | LIFTER | CONVEYOR | STATION_IO | SUB_GATEWAY']
+  control_mode varchar(24) [not null, default: 'DIRECT', note: 'DIRECT | FLEET_MANAGER']
+  connect_type varchar(16) [not null, default: 'CLIENT', note: 'SERVER (device connects to WCS) | CLIENT (WCS connects to PLC/Hub)']
+  vendor varchar(64) [not null, default: 'GENERIC']
+  model varchar(64) [not null, default: 'GENERIC']
+  transport varchar(32) [not null, note: 'SIM | TCP | MQTT | MODBUS_TCP | S7 | OPC_UA | HTTP']
+  driver varchar(64) [not null, note: 'Codec plugin e.g. virtual_tower | virtual_amr | vda5050 | megvii_hub | s7_plc']
+  endpoint varchar(255)
+  mode varchar(16) [not null, default: 'SIM', note: 'SIM | REAL']
+  capabilities text[] [not null, default: '{}']
+  max_weight_kg numeric(10,2)
+  config jsonb [not null, default: '{}']
+  is_enabled boolean [not null, default: true]
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
+}
+
+Table device_runtime {
+  device_id uuid [pk, ref: - devices.id]
+  online_state varchar(16) [not null, default: 'OFFLINE', note: 'ONLINE | OFFLINE']
+  op_state varchar(24) [not null, default: 'IDLE', note: 'IDLE | BUSY | CHARGING | ERROR | PAUSED']
+  online_ill_type smallint [not null, default: 0, note: '0:OK, 1:OFF_NODE, 2:LOAD_MISMATCH, 3:LOAD_CODE_MISMATCH, 4:LIFTER_FAULT (Megvii)']
+  manual_lock boolean [not null, default: false]
+  rescue_mode boolean [not null, default: false]
+  current_sub_map_id uuid [ref: > sub_maps.id]
+  current_node_id uuid [ref: > nodes.id]
+  current_station_id uuid [ref: > stations.id]
+  x int
+  y int
+  z int
+  heading_deg smallint
+  current_step_id uuid [ref: > steps.id]
+  battery_pct smallint
+  has_load boolean [not null, default: false]
+  error_code varchar(64)
+  raw_state jsonb [not null, default: '{}']
+  last_heartbeat_at timestamptz
+  updated_at timestamptz [not null]
+}
+
+Table load_unit_runtime {
+  site_id uuid [not null, ref: > sites.id]
+  load_unit_code varchar(255) [not null]
+  load_unit_type varchar(32) [not null, default: 'LOAD']
+  holder_type varchar(24) [not null, note: 'LOCATION | DEVICE | STATION | UNKNOWN']
+  physical_slot_ref varchar(128) [note: 'Immutable physical slot ref when holder_type = LOCATION (works standalone & across map versions)']
+  external_location_id varchar(128)
+  location_code varchar(128)
+  device_id uuid [ref: > devices.id]
+  station_id uuid [ref: > stations.id]
+  active_job_id uuid [ref: > execution_jobs.id]
+  attributes jsonb [not null, default: '{}']
+  updated_at timestamptz [not null]
+  indexes { (site_id, load_unit_code) [pk] }
+}
+
+// ==========================================
+// 3. EXECUTION ENGINE — CORE (5) (+3 M1 evidence tables in section 7)
+// ==========================================
+
+Table execution_jobs {
+  id uuid [pk]
+  site_id uuid [not null, ref: > sites.id]
+  contract_version smallint [not null, default: 1]
+  external_job_id varchar(128) [not null]
+  external_execution_id varchar(128) [unique, not null]
+  execution_attempt int [not null, default: 1]
+  environment varchar(24) [not null, note: 'SIMULATION | PRODUCTION']
+  planning_mode varchar(24) [not null, default: 'GOAL_BASED', note: 'GOAL_BASED | EXPLICIT_PLAN']
+  operation_type varchar(32) [not null, note: 'INBOUND | OUTBOUND | RELOCATE | TRANSFER | RETURN']
+  map_version_id uuid [not null, ref: > map_versions.id]
+  last_sequence bigint [not null, default: 0]
+  plan_hash varchar(64) [not null]
+  load_unit_code varchar(255) [not null]
+  load_unit_type varchar(32) [not null, default: 'LOAD']
+  load_attributes jsonb [not null, default: '{}']
+  external_payload jsonb [not null, default: '{}', note: 'Opaque WMS metadata echoed verbatim in all events']
+  from_location_ref varchar(128) [not null]
+  to_location_ref varchar(128) [not null]
+  workflow_code varchar(64) [not null]
+  workflow_version varchar(16) [not null, default: 'v1']
+  priority int [not null, default: 5]
+  status varchar(28) [not null, default: 'PENDING']
+  resume_state varchar(28) [note: 'Intended state preserved before RECOVERING (RUNNING | PAUSED | CANCELLING)']
+  error_code varchar(64)
+  error_message text
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
+  finished_at timestamptz
+  indexes { (site_id, external_job_id, execution_attempt) [unique] }
+}
+
+Table execution_movements {
+  id uuid [pk]
+  job_id uuid [not null, ref: > execution_jobs.id]
+  external_movement_id varchar(128) [not null]
+  movement_no int [not null]
+  movement_type varchar(32) [not null]
+  load_unit_code varchar(255) [not null]
+  from_binding_id uuid [not null, ref: > location_bindings.id]
+  to_binding_id uuid [not null, ref: > location_bindings.id]
+  status varchar(24) [not null, default: 'PENDING']
+  picked_at timestamptz
+  placed_at timestamptz
+  indexes {
+    (job_id, external_movement_id) [unique]
+    (job_id, movement_no) [unique]
+    (job_id, id) [unique]
+  }
+}
+
+Table steps {
+  id uuid [pk]
+  job_id uuid [not null, ref: > execution_jobs.id]
+  movement_id uuid [not null]
+  step_no int [not null]
+  action_type varchar(32) [not null, note: 'MOVE | PICK | PLACE | TRANSFER | HANDOVER | WAIT_SIGNAL | TRIGGER_IO | CHARGE | PARK']
+  required_capabilities text[] [not null, default: '{}']
+  assigned_device_id uuid [ref: > devices.id]
+  from_binding_id uuid [ref: > location_bindings.id]
+  to_binding_id uuid [ref: > location_bindings.id]
+  params jsonb [not null, default: '{}']
+  status varchar(24) [not null, default: 'PENDING']
+  retry_count int [not null, default: 0]
+  started_at timestamptz
+  finished_at timestamptz
+  indexes { (job_id, step_no) [unique] }
+}
+
+Table step_dependencies {
+  id uuid [pk]
+  step_id uuid [not null, ref: > steps.id]
+  depends_on_step_id uuid [not null, ref: > steps.id]
+  dep_type varchar(16) [not null, default: 'FINISH', note: 'FINISH | EVENT']
+  event_type varchar(64)
+  event_condition jsonb
+  is_satisfied boolean [not null, default: false]
+  indexes { (step_id, depends_on_step_id) [unique] }
+}
+
+Table commands {
+  id uuid [pk]
+  step_id uuid [not null, ref: > steps.id]
+  device_id uuid [not null, ref: > devices.id]
+  idempotency_key varchar(128) [unique, not null]
+  device_seq bigint [not null, default: 0, note: 'Per-device monotonic sequence; partial unique (device_id, device_seq) WHERE device_seq > 0']
+  command_no int [not null]
+  attempt_no int [not null, default: 1]
+  fencing_token bigint [not null, note: 'Monotonic token from wcs.fencing_token_seq']
+  is_unloop boolean [not null, default: false, note: 'Deadlock-breaking move flag (Megvii)']
+  cmd_type varchar(48) [not null, note: 'MOVE_PATH | PICK | PLACE | TRANSFER | WAIT_IO | CANCEL | STOP']
+  payload jsonb [not null]
+  send_status varchar(24) [not null, default: 'PENDING']
+  execution_status varchar(24) [not null, default: 'PENDING']
+  ack_payload jsonb
+  result_payload jsonb
+  sent_at timestamptz
+  completed_at timestamptz
+  timeout_at timestamptz
+  indexes { (step_id, command_no) [unique] }
+}
+
+// ==========================================
+// 4. TRAFFIC, LEASES & HANDOVER — CORE (2) (+1 M1 handover & +2 post-M1 traffic tables below)
+// ==========================================
+
+Table station_flows {
+  id uuid [pk]
+  job_id uuid [not null, ref: > execution_jobs.id]
+  station_id uuid [not null, ref: > stations.id]
+  send_step_id uuid [not null, ref: > steps.id]
+  recv_step_id uuid [not null, ref: > steps.id]
+  load_unit_code varchar(255) [not null]
+  carry_mode varchar(24) [not null, default: 'CARRY_LOAD']
+  send_status varchar(24) [not null, default: 'PENDING']
+  recv_status varchar(24) [not null, default: 'PENDING']
+  send_finished_at timestamptz
+  recv_finished_at timestamptz
+  state varchar(24) [not null, default: 'INIT']
+  updated_at timestamptz [not null]
+  indexes { (send_step_id, recv_step_id) [unique] }
+}
+
+Table resource_leases {
+  id uuid [pk]
+  site_id uuid [not null, ref: > sites.id]
+  resource_type varchar(24) [not null, note: 'DEVICE | LOCATION | NODE | EDGE | STATION | ZONE']
+  resource_key varchar(128) [not null, note: 'Immutable physical key across map versions (physical_slot_ref / device.sn / station.code)']
+  holder_device_id uuid [not null, ref: > devices.id]
+  step_id uuid [not null, ref: > steps.id]
+  fencing_token bigint [not null, note: 'Monotonic token from wcs.fencing_token_seq']
+  expires_at timestamptz [not null]
+  created_at timestamptz [not null]
+  indexes { (site_id, resource_type, resource_key) [unique] }
+}
+
+// ==========================================
+// 5. RELIABLE INTEGRATION (3 - BANANA GRADE)
+// ==========================================
+
+Table wcs_inbox {
+  id uuid [pk]
+  event_id varchar(128) [unique, not null]
+  event_type varchar(64) [not null]
+  contract_version smallint [not null, default: 1]
+  aggregate_id varchar(128) [not null]
+  aggregate_version bigint [not null]
+  payload_hash varchar(64) [not null]
+  payload jsonb [not null]
+  status varchar(24) [not null, default: 'RECEIVED']
+  retry_count int [not null, default: 0]
+  next_attempt_at timestamptz [not null]
+  lease_owner varchar(64)
+  lease_expires_at timestamptz
+  received_at timestamptz [not null]
+}
+
+Table wcs_outbox {
+  id uuid [pk]
+  event_id varchar(128) [unique, not null]
+  event_type varchar(64) [not null]
+  execution_id varchar(128) [not null]
+  sequence bigint [not null]
+  partition_key varchar(128) [not null]
+  payload jsonb [not null]
+  status varchar(24) [not null, default: 'PENDING']
+  retry_count int [not null, default: 0]
+  next_attempt_at timestamptz [not null]
+  lease_owner varchar(64)
+  lease_expires_at timestamptz
+  created_at timestamptz [not null]
+  published_at timestamptz
+  retention_until timestamptz [not null]
+  indexes { (execution_id, sequence) [unique] }
+}
+
+Table wcs_dlq {
+  id uuid [pk]
+  inbox_id uuid [unique, not null, ref: - wcs_inbox.id]
+  error_message text [not null]
+  status varchar(24) [not null, default: 'OPEN', note: 'OPEN | REPLAYING | RESOLVED | IGNORED']
+  resolution_action varchar(32) [note: 'REPLAYED | SNAPSHOT_RECONCILED | MANUAL_IGNORE']
+  resolution_note text
+  resolved_by varchar(128)
+  failed_at timestamptz [not null]
+  resolved_at timestamptz
+}
+
+// ==========================================
+// 6. TELEMETRY (TIMESCALEDB) & ABNORMALS (2) (+1 M1 reconciliation & +1 simulation table below)
+// ==========================================
+
+Table device_events {
+  event_id uuid [not null]
+  occurred_at timestamptz [not null]
+  device_id uuid [not null, ref: > devices.id]
+  event_type varchar(48) [not null]
+  sub_map_id uuid
+  node_code varchar(64)
+  x int
+  y int
+  z int
+  payload jsonb
+  indexes { (occurred_at, event_id) [pk] }
+}
+
+Table abnormals {
+  id uuid [pk]
+  site_id uuid [not null, ref: > sites.id]
+  device_id uuid [ref: > devices.id]
+  job_id uuid [ref: > execution_jobs.id]
+  abnormal_type varchar(16) [not null, note: 'DEVICE | SYSTEM']
+  severity varchar(16) [not null, note: 'INFO | WARN | ERROR | CRITICAL']
+  code varchar(64) [not null]
+  message text [not null]
+  count int [not null, default: 1, note: 'Deduplicated occurrence counter (Megvii)']
+  status varchar(16) [not null, default: 'OPEN', note: 'OPEN | ACKED | RESOLVED']
+  solve_type varchar(24) [note: 'MANUAL | HEARTBEAT_RECOVERED | OFFLINE | RETRY_OK']
+  operator varchar(128)
+  created_at timestamptz [not null]
+  resolved_at timestamptz
+}
+
+Ref: location_bindings.(site_id, catalog_id, external_location_id) > location_catalog.(site_id, id, external_location_id)
+Ref: steps.(job_id, movement_id) > execution_movements.(job_id, id)
+
+// ==========================================
+// 7. M1 COMPLETION EVIDENCE & RECONCILIATION (5)
+// Partial unique indexes documented in 02_DATABASE_DESIGN.md §4.
+// ==========================================
+Table job_transitions {
+  id uuid [pk]
+  job_id uuid [not null, ref: > execution_jobs.id]
+  revision bigint [not null]
+  from_state varchar(40)
+  to_state varchar(40) [not null]
+  reason_code varchar(64) [not null]
+  actor_ref varchar(128) [not null]
+  recorded_at timestamptz [not null]
+  indexes { (job_id, revision) [unique] }
+}
+
+Table step_waits {
+  id uuid [pk]
+  step_id uuid [not null, ref: > steps.id]
+  reason_code varchar(64) [not null]
+  resource_key varchar(128)
+  since timestamptz [not null]
+  cleared_at timestamptz
+}
+
+Table command_receipts {
+  id uuid [pk]
+  command_id uuid [not null, ref: > commands.id]
+  receipt_key varchar(160) [not null]
+  event_type varchar(48) [not null]
+  evidence jsonb [not null]
+  observed_at timestamptz
+  recorded_at timestamptz [not null]
+  indexes { (command_id, receipt_key) [unique] }
+}
+
+Table handover_events {
+  id uuid [pk]
+  flow_id uuid [not null, ref: > station_flows.id]
+  side varchar(12) [not null, note: 'SEND | RECEIVE']
+  milestone varchar(16) [not null, note: 'ARRIVED | FINISHED']
+  receipt_id uuid [ref: > command_receipts.id]
+  evidence jsonb [not null]
+  observed_at timestamptz [not null]
+  indexes { (flow_id, side, milestone) [unique] }
+}
+
+Table reconciliation_cases {
+  id uuid [pk]
+  job_id uuid [not null, ref: > execution_jobs.id]
+  reason_code varchar(64) [not null]
+  evidence jsonb [not null]
+  opened_at timestamptz [not null]
+  resolved_at timestamptz
+  resolved_by varchar(128)
+  resolution text
+}
+
+// ==========================================
+// 8. POST-M1 MULTI-DEVICE TRAFFIC (2)
+// Plans record intent. Only resource_leases grants ownership.
+// ==========================================
+Table route_plans {
+  id uuid [pk]
+  step_id uuid [not null, ref: > steps.id]
+  device_id uuid [not null, ref: > devices.id]
+  map_version_id uuid [not null, ref: > map_versions.id]
+  revision int [not null]
+  path jsonb [not null]
+  planned_at timestamptz [not null]
+  retired_at timestamptz
+  indexes { (step_id, revision) [unique] }
+}
+
+Table traffic_blockers {
+  id uuid [pk]
+  waiting_plan_id uuid [not null, ref: > route_plans.id]
+  holder_step_id uuid [not null, ref: > steps.id]
+  resource_type varchar(24) [not null]
+  resource_key varchar(128) [not null]
+  holder_token bigint [not null]
+  since timestamptz [not null]
+  cleared_at timestamptz
+}
+
+// ==========================================
+// 9. ISOLATED SIMULATION (1)
+// Populated only in an isolated simulation environment.
+// ==========================================
+Table simulation_runs {
+  id uuid [pk]
+  map_version_id uuid [not null, ref: > map_versions.id]
+  seed bigint [not null]
+  planner_version varchar(64) [not null]
+  scenario jsonb [not null]
+  started_at timestamptz [not null]
+  ended_at timestamptz
+  metrics jsonb
+}

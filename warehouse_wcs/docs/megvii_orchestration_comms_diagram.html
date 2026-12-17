@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Megvii Hetu — Thuật Toán Điều Phối (TES) &amp; Giao Tiếp Thiết Bị (Hub-Connecter)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Instrument+Serif:ital@0;1&family=Noto+Serif:ital,wght@0,400;0,500;1,400&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:       #f5f5f5;
+      --color-ink:         #2d3142;
+      --color-muted:       #4f5d75;
+      --color-soft:        #5a6580;
+      --color-rule:        rgba(45, 49, 66, 0.12);
+      --color-rule-solid:  #bfc0c0;
+      --color-accent:      #bf4520;
+      --color-accent-tint: rgba(191, 69, 32, 0.08);
+      --color-link:        #2e5aa8;
+      --font-sans:         'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
+      --font-serif:        'Instrument Serif', 'Noto Serif', Georgia, serif;
+      --font-mono:         'Geist Mono', ui-monospace, SFMono-Regular, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      padding: 3rem 2rem 4rem;
+      line-height: 1.5;
+    }
+
+    .frame {
+      max-width: 1200px;
+      width: 100%;
+      margin: 0 auto;
+    }
+
+    header {
+      border-bottom: 1px solid var(--color-rule-solid);
+      padding-bottom: 1.25rem;
+      margin-bottom: 2rem;
+    }
+
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      font-weight: 500;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.85rem, 2.8vw + 0.75rem, 2.45rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 0.65rem;
+    }
+
+    .subtitle {
+      font-size: 0.92rem;
+      color: var(--color-muted);
+      max-width: 82ch;
+    }
+
+    .section-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 1rem;
+      margin: 2.25rem 0 0.75rem;
+    }
+
+    .section-head h2 {
+      font-family: var(--font-serif);
+      font-size: 1.45rem;
+      font-weight: 400;
+      color: var(--color-ink);
+    }
+
+    .section-head .tag {
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--color-soft);
+    }
+
+    .diagram-container {
+      width: 100%;
+      overflow-x: auto;
+      margin-bottom: 1.25rem;
+    }
+
+    svg {
+      width: 100%;
+      min-width: 1120px;
+      display: block;
+    }
+
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 1rem 2rem;
+      padding: 0.85rem 0;
+      border-top: 1px solid var(--color-rule);
+      border-bottom: 1px solid var(--color-rule);
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      color: var(--color-muted);
+      margin-bottom: 2rem;
+    }
+
+    .legend-item { display: inline-flex; align-items: center; gap: 0.5rem; }
+    .swatch { width: 14px; height: 14px; border-radius: 3px; display: inline-block; }
+    .swatch-focal { background: var(--color-accent-tint); border: 1.2px solid var(--color-accent); }
+    .swatch-backend { background: #ffffff; border: 1px solid var(--color-ink); }
+    .swatch-store { background: rgba(45,49,66,0.05); border: 1px solid var(--color-muted); }
+    .swatch-ext { background: rgba(45,49,66,0.03); border: 1px solid rgba(45,49,66,0.30); }
+    .line-swatch { width: 22px; height: 0; display: inline-block; border-top: 1.4px solid var(--color-accent); }
+    .line-swatch.link { border-top-color: var(--color-link); }
+    .line-swatch.dashed { border-top: 1.2px dashed var(--color-muted); }
+
+    .spec-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 1.25rem;
+      margin-top: 1.5rem;
+    }
+
+    .spec-card {
+      border: 1px solid var(--color-rule-solid);
+      border-radius: 6px;
+      padding: 1rem 1.15rem;
+      background: var(--color-paper);
+    }
+
+    .spec-card .kicker {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--color-soft);
+      margin-bottom: 0.45rem;
+    }
+
+    .spec-card ul { padding-left: 1.1rem; }
+    .spec-card li { font-size: 0.82rem; margin-bottom: 0.3rem; color: var(--color-ink); }
+    .spec-card code {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      background: rgba(45,49,66,0.06);
+      padding: 0.05rem 0.28rem;
+      border-radius: 3px;
+    }
+
+    footer {
+      margin-top: 2.5rem;
+      padding-top: 1rem;
+      border-top: 1px solid var(--color-rule);
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      color: var(--color-soft);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+    }
+
+    @media print {
+      body { padding: 1rem; }
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <header>
+      <p class="eyebrow">Deep Dive · TES Orchestration &amp; Hub-Connecter Protocols</p>
+      <h1>Thuật toán điều phối &amp; kiến trúc giao tiếp thiết bị</h1>
+      <p class="subtitle">
+        Phân tích chi tiết 4 tầng thuật toán bên trong bộ não <strong>TES</strong> (phân rã DAG, lập lịch toàn cục, khóa đoạn đường chống va chạm, giải deadlock thành vòng) và ma trận giao tiếp đa giao thức của <strong>Hub-Connecter</strong> (TCP :40002, EMQX MQTT QoS 0/1/2, Modbus TCP, Siemens S7, Mitsubishi SLMP).
+      </p>
+    </header>
+
+    <!-- ============================================================ -->
+    <!-- FIGURE 1: TES 4-STAGE ORCHESTRATION & NAVIGATION PIPELINE    -->
+    <!-- ============================================================ -->
+    <div class="section-head">
+      <h2>1. Pipeline 4 tầng thuật toán bên trong TES</h2>
+      <span class="tag">Algorithms · DAG · Reservation · Deadlock</span>
+    </div>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 1160 440" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="tes-algo-pipeline-title tes-algo-pipeline-desc">
+        <title id="tes-algo-pipeline-title">Pipeline 4 tầng thuật toán điều phối và dẫn đường của TES</title>
+        <desc id="tes-algo-pipeline-desc">Luồng xử lý từ phân rã Task sang Step DAG, lập lịch toàn cục mỗi 2 giây, quy hoạch đường đi kèm khóa đoạn đường t_navi, và phát hiện giải deadlock thành vòng t_navi_loop và t_navi_avoid.</desc>
+        <defs>
+          <marker id="a-muted" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="a-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+          <marker id="a-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+        </defs>
+
+        <rect width="1160" height="440" fill="#f5f5f5"/>
+
+        <!-- Outer TES Engine Zone -->
+        <rect x="16" y="20" width="1128" height="284" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.18)" stroke-width="0.8"/>
+        <rect x="32" y="12" width="292" height="16" rx="2" fill="#f5f5f5"/>
+        <text x="178" y="23" fill="#5a6580" font-size="8" font-family="Geist Mono, monospace" text-anchor="middle" letter-spacing="0.14em">TES ENGINE · GO (HTTP :10128 · GRPC :10134)</text>
+
+        <!-- Bottom Feedback / Crontab Zone -->
+        <rect x="16" y="328" width="1128" height="92" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.14)" stroke-width="0.8" stroke-dasharray="5,4"/>
+        <rect x="32" y="320" width="280" height="16" rx="2" fill="#f5f5f5"/>
+        <text x="172" y="331" fill="#5a6580" font-size="8" font-family="Geist Mono, monospace" text-anchor="middle" letter-spacing="0.14em">VÒNG PHẢN HỒI THỜI GIAN THỰC &amp; CRONTAB</text>
+
+        <!-- ARROWS (Z-ORDER 2) -->
+        <!-- Stage 1 -> Stage 2 -->
+        <line x1="276" y1="148" x2="316" y2="148" stroke="#2e5aa8" stroke-width="1.3" marker-end="url(#a-link)"/>
+        <!-- Stage 2 -> Stage 3 -->
+        <line x1="564" y1="148" x2="604" y2="148" stroke="#bf4520" stroke-width="1.4" marker-end="url(#a-accent)"/>
+        <!-- Stage 3 -> Stage 4 (conflict branch) -->
+        <line x1="852" y1="128" x2="892" y2="128" stroke="#bf4520" stroke-width="1.3" marker-end="url(#a-accent)"/>
+        <rect x="854" y="106" width="36" height="14" rx="2" fill="#f5f5f5"/>
+        <text x="872" y="116" fill="#bf4520" font-size="7.5" font-family="Geist Mono, monospace" text-anchor="middle">Kẹt</text>
+
+        <!-- Stage 4 -> Stage 3 (auto_resume return) -->
+        <line x1="896" y1="168" x2="856" y2="168" stroke="#4f5d75" stroke-width="1.1" stroke-dasharray="4,3" marker-end="url(#a-muted)"/>
+        <rect x="854" y="176" width="40" height="14" rx="2" fill="#f5f5f5"/>
+        <text x="874" y="186" fill="#4f5d75" font-size="7.5" font-family="Geist Mono, monospace" text-anchor="middle">Resume</text>
+
+        <!-- Stage 3 -> Feedback (commit reserve -> dispatch to Hub-Connecter) -->
+        <line x1="728" y1="264" x2="728" y2="348" stroke="#bf4520" stroke-width="1.3" marker-end="url(#a-accent)"/>
+        <rect x="656" y="294" width="144" height="16" rx="2" fill="#f5f5f5"/>
+        <text x="728" y="305" fill="#bf4520" font-size="8" font-family="Geist Mono, monospace" text-anchor="middle">Đẩy đoạn reserve xuống xe</text>
+
+        <!-- Feedback -> Stage 2 (Global Dispatch trigger 2s) -->
+        <line x1="440" y1="352" x2="440" y2="268" stroke="#4f5d75" stroke-width="1.1" stroke-dasharray="4,3" marker-end="url(#a-muted)"/>
+        <rect x="380" y="294" width="120" height="16" rx="2" fill="#f5f5f5"/>
+        <text x="440" y="305" fill="#4f5d75" font-size="8" font-family="Geist Mono, monospace" text-anchor="middle">Dispatch tick: 2s</text>
+
+        <!-- Feedback -> Stage 4 (resolveAbnormal 30s & block) -->
+        <line x1="1012" y1="352" x2="1012" y2="268" stroke="#4f5d75" stroke-width="1.1" stroke-dasharray="4,3" marker-end="url(#a-muted)"/>
+        <rect x="944" y="294" width="136" height="16" rx="2" fill="#f5f5f5"/>
+        <text x="1012" y="305" fill="#4f5d75" font-size="8" font-family="Geist Mono, monospace" text-anchor="middle">checkHalted 10s / 30s</text>
+
+        <!-- NODES (Z-ORDER 3) -->
+        <!-- Stage 1: Task -> Step DAG -->
+        <rect x="36" y="52" width="240" height="212" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="52" y="76" fill="#5a6580" font-size="8" font-family="Geist Mono, monospace">TẦNG 01 · PHÂN RÃ TÁC VỤ</text>
+        <text x="156" y="100" fill="#2d3142" font-size="13" font-weight="600" font-family="Be Vietnam Pro, sans-serif" text-anchor="middle">Task → Step DAG</text>
+        <line x1="52" y1="114" x2="260" y2="114" stroke="rgba(45,49,66,0.12)" stroke-width="1"/>
+        <text x="52" y="136" fill="#4f5d75" font-size="9.5" font-family="Be Vietnam Pro, sans-serif">• 8 loại step: quét, chạy, chở hàng,</text>
+        <text x="60" y="152" fill="#4f5d75" font-size="9.5" font-family="Be Vietnam Pro, sans-serif">sạc pin, đổi tầng, gọi thang máy</text>
+        <text x="52" y="174" fill="#4f5d75" font-size="9.5" font-family="Be Vietnam Pro, sans-serif">• Ràng buộc phụ thuộc DAG:</text>
+        <text x="60" y="190" fill="#5a6580" font-size="8.5" font-family="Geist Mono, monospace">task_dependency · step_dependency</text>
+        <text x="52" y="214" fill="#4f5d75" font-size="9.5" font-family="Be Vietnam Pro, sans-serif">• Bắt tay đa thiết bị (xe ↔ thang):</text>
+        <text x="60" y="230" fill="#5a6580" font-size="8.5" font-family="Geist Mono, monospace">t_station_flow (carry_mode 1/2)</text>
+        <text x="52" y="252" fill="#2e5aa8" font-size="8" font-family="Geist Mono, monospace">WMS / Web UI / JS Plugin</text>
+
+        <!-- Stage 2: Global Dispatch -->
+        <rect x="320" y="52" width="244" height="212" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="336" y="76" fill="#5a6580" font-size="8" font-family="Geist Mono, monospace">TẦNG 02 · LẬP LỊCH TOÀN CỤC</text>
+        <text x="442" y="100" fill="#2d3142" font-size="13" font-weight="600" font-family="Be Vietnam Pro, sans-serif" text-anchor="middle">Global Dispatch</text>
+        <line x1="336" y1="114" x2="548" y2="114" stroke="rgba(45,49,66,0.12)" stroke-width="1"/>
+        <text x="336" y="136" fill="#4f5d75" font-size="9.5" font-family="Be Vietnam Pro, sans-serif">• Gom step ready theo độ ưu tiên</text>
+        <text x="344" y="152" fill="#5a6580" font-size="8.5" font-family="Geist Mono, monospace">priority · ready_time · group</text>
+        <text x="336" y="174" fill="#4f5d75" font-size="9.5" font-family="Be Vietnam Pro, sans-serif">• Phân bổ làn trả hàng động:</text>
+        <text x="344" y="190" fill="#5a6580" font-size="8" font-family="Geist Mono, monospace">PSReturnWarehouseDynamicDistribute</text>
+        <text x="336" y="214" fill="#4f5d75" font-size="9.5" font-family="Be Vietnam Pro, sans-serif">• Cướp quyền (Preemption):</text>
+        <text x="344" y="230" fill="#5a6580" font-size="8.5" font-family="Geist Mono, monospace">can_be_deprived = 1</text>
+        <text x="336" y="252" fill="#2e5aa8" font-size="8" font-family="Geist Mono, monospace">startGlobalDispatch: 2s</text>
+
+        <!-- Stage 3 (FOCAL 1): Path Planning & Windowed Reservation -->
+        <rect x="608" y="52" width="244" height="212" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1.2"/>
+        <text x="624" y="76" fill="#bf4520" font-size="8" font-family="Geist Mono, monospace">TẦNG 03 · DẪN ĐƯỜNG &amp; KHÓA</text>
+        <text x="730" y="100" fill="#2d3142" font-size="13" font-weight="600" font-family="Be Vietnam Pro, sans-serif" text-anchor="middle">Path &amp; Reservation Lock</text>
+        <line x1="624" y1="114" x2="836" y2="114" stroke="rgba(191,69,32,0.22)" stroke-width="1"/>
+        <text x="624" y="136" fill="#2d3142" font-size="9.5" font-family="Be Vietnam Pro, sans-serif">• Quy hoạch trên đồ thị tầng (map_id)</text>
+        <text x="632" y="152" fill="#4f5d75" font-size="8.5" font-family="Geist Mono, monospace">plan + naviHeatMap (10s) + turn</text>
+        <text x="624" y="174" fill="#2d3142" font-size="9.5" font-family="Be Vietnam Pro, sans-serif">• Khóa nguyên tử theo tầng:</text>
+        <text x="632" y="190" fill="#4f5d75" font-size="8.5" font-family="Geist Mono, monospace">t_navi_lock (unique map_id)</text>
+        <text x="624" y="214" fill="#2d3142" font-size="9.5" font-family="Be Vietnam Pro, sans-serif">• Cửa sổ đặt trước chống va chạm:</text>
+        <text x="632" y="230" fill="#bf4520" font-size="8.5" font-family="Geist Mono, monospace">reserve · is_commit · rollback</text>
+        <text x="624" y="252" fill="#4f5d75" font-size="8" font-family="Geist Mono, monospace">Bảng: t_navi (MySQL / RAM)</text>
+
+        <!-- Stage 4 (FOCAL 2): Deadlock Cycle Detection & Avoidance -->
+        <rect x="896" y="52" width="232" height="212" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1.2"/>
+        <text x="912" y="76" fill="#bf4520" font-size="8" font-family="Geist Mono, monospace">TẦNG 04 · GIẢI DEADLOCK</text>
+        <text x="1012" y="100" fill="#2d3142" font-size="13" font-weight="600" font-family="Be Vietnam Pro, sans-serif" text-anchor="middle">Cycle &amp; Avoidance</text>
+        <line x1="912" y1="114" x2="1112" y2="114" stroke="rgba(191,69,32,0.22)" stroke-width="1"/>
+        <text x="912" y="136" fill="#2d3142" font-size="9.5" font-family="Be Vietnam Pro, sans-serif">• Phát hiện Wait-For Cycle:</text>
+        <text x="920" y="152" fill="#4f5d75" font-size="8.5" font-family="Geist Mono, monospace">loop_type: 1 khu · 2 vòng · 3 đối đầu</text>
+        <text x="912" y="174" fill="#2d3142" font-size="9.5" font-family="Be Vietnam Pro, sans-serif">• Chọn xe tránh chi phí thấp nhất:</text>
+        <text x="920" y="190" fill="#4f5d75" font-size="8.5" font-family="Geist Mono, monospace">avoid_cost · avoid_with_pod</text>
+        <text x="912" y="214" fill="#2d3142" font-size="9.5" font-family="Be Vietnam Pro, sans-serif">• Sinh đường lùi &amp; tự tiếp tục:</text>
+        <text x="920" y="230" fill="#bf4520" font-size="8.5" font-family="Geist Mono, monospace">avoid_path · avoid_node · resume</text>
+        <text x="912" y="252" fill="#4f5d75" font-size="8" font-family="Geist Mono, monospace">Bảng: t_navi_loop · t_navi_avoid</text>
+
+        <!-- Bottom Feedback Strip Node -->
+        <rect x="36" y="352" width="1092" height="52" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <text x="582" y="374" fill="#2d3142" font-size="11.5" font-weight="600" font-family="Be Vietnam Pro, sans-serif" text-anchor="middle">Vòng đồng bộ trạng thái thời gian thực (Closed-Loop Control)</text>
+        <text x="582" y="394" fill="#4f5d75" font-size="8.5" font-family="Geist Mono, monospace" text-anchor="middle">hubDataReport: 0.5s  ·  plcHttpReq: 1s  ·  cleanQR: 2s  ·  pushRobotStatus: 3s  ·  retryMessage: 10s  ·  resolveAbnormal: 30s</text>
+      </svg>
+    </div>
+
+    <div class="legend" aria-label="Chú giải sơ đồ">
+      <span class="legend-item"><span class="swatch swatch-focal"></span>Lõi thuật toán / Gateway trung tâm (Focal)</span>
+      <span class="legend-item"><span class="swatch swatch-backend"></span>Mô-đun xử lý nghiệp vụ</span>
+      <span class="legend-item"><span class="swatch swatch-store"></span>Broker / Kho trạng thái</span>
+      <span class="legend-item"><span class="swatch swatch-ext"></span>Thiết bị phần cứng kho (Shuttle / PLC)</span>
+      <span class="legend-item"><span class="line-swatch"></span>Lệnh điều khiển thời gian thực</span>
+      <span class="legend-item"><span class="line-swatch link"></span>HTTP REST / API</span>
+      <span class="legend-item"><span class="line-swatch dashed"></span>Phản hồi / Cron / Callback</span>
+    </div>
+
+    <!-- ============================================================ -->
+    <!-- FIGURE 2: HUB-CONNECTER MULTI-PROTOCOL DEVICE MATRIX         -->
+    <!-- ============================================================ -->
+    <div class="section-head">
+      <h2>2. Ma trận giao tiếp đa giao thức (Hub-Connecter ↔ Thiết bị)</h2>
+      <span class="tag">Protocols · TCP · MQTT QoS · Modbus · S7 · SLMP</span>
+    </div>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 1160 520" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="hub-protocol-matrix-title hub-protocol-matrix-desc">
+        <title id="hub-protocol-matrix-title">Ma trận giao tiếp đa giao thức của Hub-Connecter với thiết bị kho</title>
+        <desc id="hub-protocol-matrix-desc">Chi tiết kết nối giữa TES, Hub-Connecter, EMQX MQTT Broker và 4 nhóm thiết bị phần cứng qua TCP 40002, MQTT QoS 0/1/2, Modbus TCP thanh ghi 12288-12384, Siemens S7 và Mitsubishi SLMP.</desc>
+        <defs>
+          <marker id="p-muted" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="p-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+          <marker id="p-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+        </defs>
+
+        <rect width="1160" height="520" fill="#f5f5f5"/>
+
+        <!-- ZONES -->
+        <!-- Left: TES Upstream -->
+        <rect x="16" y="20" width="212" height="480" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.14)" stroke-width="0.8"/>
+        <rect x="28" y="12" width="132" height="16" rx="2" fill="#f5f5f5"/>
+        <text x="94" y="23" fill="#5a6580" font-size="8" font-family="Geist Mono, monospace" text-anchor="middle" letter-spacing="0.14em">UPSTREAM (TES)</text>
+
+        <!-- Middle: Hub-Connecter & EMQX -->
+        <rect x="260" y="20" width="380" height="480" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.18)" stroke-width="0.8"/>
+        <rect x="276" y="12" width="256" height="16" rx="2" fill="#f5f5f5"/>
+        <text x="404" y="23" fill="#5a6580" font-size="8" font-family="Geist Mono, monospace" text-anchor="middle" letter-spacing="0.14em">PROTOCOL GATEWAY &amp; MQTT BROKER</text>
+
+        <!-- Right: Field Hardware Protocols -->
+        <rect x="676" y="20" width="468" height="480" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.14)" stroke-width="0.8"/>
+        <rect x="692" y="12" width="248" height="16" rx="2" fill="#f5f5f5"/>
+        <text x="816" y="23" fill="#5a6580" font-size="8" font-family="Geist Mono, monospace" text-anchor="middle" letter-spacing="0.14em">THIẾT BỊ KHO &amp; GIAO THỨC CÔNG NGHIỆP</text>
+
+        <!-- ARROWS (Z-ORDER 2) -->
+        <!-- TES -> Hub-Connecter (HTTP commands) -->
+        <line x1="212" y1="148" x2="276" y2="148" stroke="#2e5aa8" stroke-width="1.4" marker-end="url(#p-link)"/>
+        <rect x="218" y="126" width="52" height="14" rx="2" fill="#f5f5f5"/>
+        <text x="244" y="136" fill="#2e5aa8" font-size="7.5" font-family="Geist Mono, monospace" text-anchor="middle">POST</text>
+
+        <!-- Hub-Connecter -> TES (L0/L1 Callbacks) -->
+        <line x1="280" y1="196" x2="216" y2="196" stroke="#4f5d75" stroke-width="1.1" stroke-dasharray="4,3" marker-end="url(#p-muted)"/>
+        <rect x="218" y="204" width="54" height="14" rx="2" fill="#f5f5f5"/>
+        <text x="245" y="214" fill="#4f5d75" font-size="7.5" font-family="Geist Mono, monospace" text-anchor="middle">Notify</text>
+
+        <!-- Hub-Connecter <-> EMQX -->
+        <line x1="452" y1="244" x2="452" y2="288" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#p-muted)"/>
+
+        <!-- Hub-Connecter -> Row 1: Pallet Shuttle (TCP :40002 / TLS :40802) -->
+        <path d="M 624,116 H 648 Q 656,116 656,108 V 104 Q 656,96 664,96 H 692" fill="none" stroke="#bf4520" stroke-width="1.4" marker-end="url(#p-accent)"/>
+
+        <!-- EMQX -> Row 1: Pallet Shuttle (MQTT QoS 2/1/0, bridge hop over Hub->Row2 at y=216) -->
+        <path d="M 624,316 H 664 Q 672,316 672,308 V 224 a 8,8 0 0,1 0,-16 V 136 Q 672,128 680,128 H 692" fill="none" stroke="#2e5aa8" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#p-link)"/>
+
+        <!-- Hub-Connecter -> Row 2: Megvii Elevator (Modbus TCP) -->
+        <path d="M 624,156 H 648 Q 656,156 656,164 V 208 Q 656,216 664,216 H 692" fill="none" stroke="#bf4520" stroke-width="1.3" marker-end="url(#p-accent)"/>
+
+        <!-- Hub-Connecter -> Row 3: Siemens S7 PLC -->
+        <path d="M 624,188 H 640 Q 648,188 648,196 V 332 Q 648,340 656,340 H 692" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#p-muted)"/>
+
+        <!-- Hub-Connecter -> Row 4: Mitsubishi SLMP / Conveyor -->
+        <path d="M 624,212 H 632 Q 640,212 640,220 V 436 Q 640,444 648,444 H 692" fill="none" stroke="#4f5d75" stroke-width="1.1" stroke-dasharray="4,3" marker-end="url(#p-muted)"/>
+
+        <!-- NODES (Z-ORDER 3) -->
+        <!-- Left: TES Node -->
+        <rect x="32" y="100" width="180" height="144" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="122" y="126" fill="#2d3142" font-size="13" font-weight="600" font-family="Be Vietnam Pro, sans-serif" text-anchor="middle">TES Core</text>
+        <text x="122" y="146" fill="#2e5aa8" font-size="8.5" font-family="Geist Mono, monospace" text-anchor="middle">/publish/control (500ms)</text>
+        <text x="122" y="162" fill="#2e5aa8" font-size="8.5" font-family="Geist Mono, monospace" text-anchor="middle">/publish/manageMapData</text>
+        <line x1="48" y1="176" x2="196" y2="176" stroke="rgba(45,49,66,0.12)" stroke-width="1"/>
+        <text x="122" y="196" fill="#4f5d75" font-size="8" font-family="Geist Mono, monospace" text-anchor="middle">L0: controlResponseNotify</text>
+        <text x="122" y="212" fill="#4f5d75" font-size="8" font-family="Geist Mono, monospace" text-anchor="middle">L0: manageResponseNotify</text>
+        <text x="122" y="228" fill="#5a6580" font-size="8" font-family="Geist Mono, monospace" text-anchor="middle">L1: dataResponseNotify</text>
+
+        <!-- Left: Redis Heartbeat Store -->
+        <rect x="32" y="304" width="180" height="116" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <text x="122" y="330" fill="#2d3142" font-size="12" font-weight="600" font-family="Be Vietnam Pro, sans-serif" text-anchor="middle">Redis State &amp; TTL</text>
+        <text x="122" y="352" fill="#4f5d75" font-size="8.5" font-family="Geist Mono, monospace" text-anchor="middle">connecter-online</text>
+        <text x="122" y="370" fill="#4f5d75" font-size="8.5" font-family="Geist Mono, monospace" text-anchor="middle">connecter-heartbeat:*</text>
+        <text x="122" y="390" fill="#5a6580" font-size="8.5" font-family="Geist Mono, monospace" text-anchor="middle">tick: 1s · TTL: 2s · retry: 3s</text>
+
+        <!-- Middle Top (FOCAL 1): Hub-Connecter -->
+        <rect x="280" y="68" width="344" height="176" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1.2"/>
+        <text x="296" y="92" fill="#bf4520" font-size="8" font-family="Geist Mono, monospace">PROTOCOL GATEWAY · GO</text>
+        <text x="452" y="116" fill="#2d3142" font-size="14" font-weight="600" font-family="Be Vietnam Pro, sans-serif" text-anchor="middle">Hub-Connecter (:10163 / :8101)</text>
+        <line x1="296" y1="130" x2="608" y2="130" stroke="rgba(191,69,32,0.22)" stroke-width="1"/>
+        <text x="296" y="152" fill="#2d3142" font-size="9.5" font-family="Be Vietnam Pro, sans-serif">• <tspan font-weight="600">connect_type = 0 (Server):</tspan> Chờ xe Shuttle nối vào :40002</text>
+        <text x="296" y="172" fill="#2d3142" font-size="9.5" font-family="Be Vietnam Pro, sans-serif">• <tspan font-weight="600">connect_type = 1 (Client):</tspan> Chủ động nối PLC / Thang máy</text>
+        <text x="296" y="192" fill="#4f5d75" font-size="9" font-family="Be Vietnam Pro, sans-serif">• Ánh xạ driver theo <tspan font-family="Geist Mono, monospace" font-size="8.5">device_type → protoType (1..142)</tspan></text>
+        <text x="296" y="212" fill="#4f5d75" font-size="9" font-family="Be Vietnam Pro, sans-serif">• Hỗ trợ chế độ thật (<tspan font-family="Geist Mono, monospace" font-size="8.5">mode=0</tspan>) &amp; giả lập (<tspan font-family="Geist Mono, monospace" font-size="8.5">mode=1</tspan>)</text>
+        <text x="296" y="232" fill="#5a6580" font-size="8.5" font-family="Geist Mono, monospace">DB: hub_connecter (device · hub_config · device_callback)</text>
+
+        <!-- Middle Bottom: EMQX MQTT Broker -->
+        <rect x="280" y="292" width="344" height="176" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <text x="296" y="316" fill="#5a6580" font-size="8" font-family="Geist Mono, monospace">MQTT BROKER · EMQX 5.1.1 (:1883 / WS :28083)</text>
+        <text x="452" y="338" fill="#2d3142" font-size="13" font-weight="600" font-family="Be Vietnam Pro, sans-serif" text-anchor="middle">Phân cấp QoS theo độ quan trọng</text>
+        <line x1="296" y1="352" x2="608" y2="352" stroke="rgba(45,49,66,0.12)" stroke-width="1"/>
+        <text x="296" y="374" fill="#bf4520" font-size="8.5" font-weight="600" font-family="Geist Mono, monospace">QoS 2 (Exactly-once):</text>
+        <text x="424" y="374" fill="#2d3142" font-size="8.5" font-family="Geist Mono, monospace">megvii/device/control/*</text>
+        <text x="296" y="396" fill="#2e5aa8" font-size="8.5" font-weight="600" font-family="Geist Mono, monospace">QoS 1 (At-least-once):</text>
+        <text x="432" y="396" fill="#2d3142" font-size="8.5" font-family="Geist Mono, monospace">control_response · plc/*</text>
+        <text x="296" y="418" fill="#4f5d75" font-size="8.5" font-weight="600" font-family="Geist Mono, monospace">QoS 0 (Fire &amp; forget):</text>
+        <text x="432" y="418" fill="#2d3142" font-size="8.5" font-family="Geist Mono, monospace">megvii/device/report/*</text>
+        <text x="296" y="446" fill="#5a6580" font-size="8.5" font-family="Geist Mono, monospace">Monitor: megvii/monitor/{tracePlay,alive}/* (QoS 1)</text>
+
+        <!-- Right Column: 4 Protocol Hardware Boxes -->
+        <!-- Row 1: Pallet Shuttle -->
+        <rect x="696" y="56" width="428" height="96" rx="6" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+        <text x="712" y="78" fill="#bf4520" font-size="8" font-family="Geist Mono, monospace">TCP SOCKET :40002 / TLS :40802  ·  MQTT :1883</text>
+        <text x="712" y="100" fill="#2d3142" font-size="12.5" font-weight="600" font-family="Be Vietnam Pro, sans-serif">Xe Pallet Shuttle / AGV (protoType: 1)</text>
+        <text x="712" y="120" fill="#4f5d75" font-size="9" font-family="Be Vietnam Pro, sans-serif">Driver: <tspan font-family="Geist Mono, monospace" font-size="8.5">palletShuttle.yaml</tspan> · Đồng bộ bản đồ, lệnh chạy/nâng hạ,</text>
+        <text x="712" y="136" fill="#5a6580" font-size="9" font-family="Be Vietnam Pro, sans-serif">báo cáo vị trí QR, hướng xe, pin liên tục về TES.</text>
+
+        <!-- Row 2: Megvii Elevator (Modbus TCP) -->
+        <rect x="696" y="172" width="428" height="104" rx="6" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+        <text x="712" y="194" fill="#bf4520" font-size="8" font-family="Geist Mono, monospace">MODBUS TCP · SLAVE ID 1 · POLLING 2000MS</text>
+        <text x="712" y="216" fill="#2d3142" font-size="12.5" font-weight="600" font-family="Be Vietnam Pro, sans-serif">Thang Máy Megvii (megvii-elevator)</text>
+        <text x="712" y="236" fill="#4f5d75" font-size="8.5" font-family="Geist Mono, monospace">Đọc 12288–12335: LifeCounter, CurrentLayer, haveCargo, haveCar</text>
+        <text x="712" y="256" fill="#5a6580" font-size="8.5" font-family="Geist Mono, monospace">Ghi 12369–12384: WorkID, Start/EndLayer, InteractiveHandshake</text>
+
+        <!-- Row 3: Siemens S7 PLC -->
+        <rect x="696" y="296" width="428" height="88" rx="6" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+        <text x="712" y="318" fill="#4f5d75" font-size="8" font-family="Geist Mono, monospace">SIEMENS S7 (S7COMM) · RACK 0 · SLOT 1 · TIMEOUT 500MS</text>
+        <text x="712" y="340" fill="#2d3142" font-size="12" font-weight="600" font-family="Be Vietnam Pro, sans-serif">PLC Băng Tải, Cửa An Toàn, Đèn 3 Màu</text>
+        <text x="712" y="362" fill="#5a6580" font-size="8.5" font-family="Geist Mono, monospace">API: readPlcDBReport · plcDBControlMsg · readS7PLC · writeS7PLC</text>
+
+        <!-- Row 4: Mitsubishi SLMP & HTTP WCS -->
+        <rect x="696" y="404" width="428" height="80" rx="6" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+        <text x="712" y="426" fill="#4f5d75" font-size="8" font-family="Geist Mono, monospace">MITSUBISHI SLMP (MC PROTOCOL) · HTTP CONVEYOR</text>
+        <text x="712" y="448" fill="#2d3142" font-size="12" font-weight="600" font-family="Be Vietnam Pro, sans-serif">Thiết Bị Ngoại Vi (Surui, Mitsu, RFID, Conveyor)</text>
+        <text x="712" y="468" fill="#5a6580" font-size="8.5" font-family="Geist Mono, monospace">API: readPlcSlmpReports · plcSlmpControl · queryDevStatus</text>
+      </svg>
+    </div>
+
+    <div class="spec-grid">
+      <div class="spec-card">
+        <p class="kicker">Điểm mấu chốt thuật toán chống va chạm &amp; deadlock</p>
+        <ul>
+          <li>Xe <strong>không chạy tự do toàn bộ lộ trình</strong>: TES chỉ cấp từng đoạn khóa <code>t_navi.reserve</code> theo cơ chế cửa sổ trượt (sliding window) dưới khóa tầng <code>t_navi_lock</code>.</li>
+          <li>Khi hai xe đối đầu trong ray shuttle (<code>loop_type = 3</code>) hoặc tạo chu trình chờ (<code>loop_type = 2</code>), TES ưu tiên chọn xe <strong>không chở hàng</strong> (<code>avoid_with_pod = 0</code>) lùi vào <code>avoid_node</code>, sau đó tự động <code>auto_resume</code>.</li>
+        </ul>
+      </div>
+      <div class="spec-card">
+        <p class="kicker">Tại sao phân tầng QoS trên MQTT &amp; tách L0/L1?</p>
+        <ul>
+          <li>Lệnh chạy/dừng dùng <strong>MQTT QoS 2</strong> để tránh xe nhận trùng lệnh hoặc mất lệnh; còn báo cáo tọa độ gửi liên tục dùng <strong>QoS 0</strong> để không gây nghẽn hàng đợi.</li>
+          <li>Callback từ Hub-Connecter về TES tách thành <strong>L0</strong> (<code>controlResponseNotify</code>, ưu tiên cao) và <strong>L1</strong> (<code>dataResponseNotify</code>, dữ liệu định kỳ).</li>
+        </ul>
+      </div>
+    </div>
+
+    <footer>
+      <span>Megvii Hetu · Orchestration &amp; Device Comms · Styled with cathrynlavery/diagram-design</span>
+      <span>D:\Projects\shuttle_megvii\docs\megvii_orchestration_comms_diagram.html</span>
+    </footer>
+  </div>
+</body>
+</html>

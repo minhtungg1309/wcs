@@ -1,0 +1,44 @@
+server:
+  host: "0.0.0.0"
+  port: 8090
+  mode: "debug" # debug | release
+  enable_swagger: true
+
+logger:
+  level: "info" # debug | info | warn | error
+  file_name: "storages/logs/wcs.log"
+  max_size_mb: 50
+  max_backups: 5
+  max_age_days: 30
+  compress: true
+
+database:
+  dsn: "postgres://wcs:wcs_dev_password@localhost:5435/warehouse_wcs?sslmode=disable&search_path=wcs,public"
+  max_conns: 20
+  min_conns: 2
+
+redis:
+  addr: "localhost:6380"
+  password: ""
+  db: 0
+
+kafka:
+  enabled: false # Set true when running with Kafka broker
+  brokers:
+    - "localhost:19092"
+  group_id: "warehouse-wcs-v1"
+  command_topic: "wms.job.commands"
+  event_topic: "wcs.job.events"
+
+mqtt:
+  enabled: false # Set true when running with EMQX broker
+  broker: "tcp://localhost:1883"
+  client_id: "warehouse-wcs-server"
+  username: ""
+  password: ""
+
+engine:
+  tick_interval_ms: 200
+  lease_ttl_ms: 15000
+  command_timeout_ms: 30000
+  outbox_poll_ms: 300

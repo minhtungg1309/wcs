@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kiến Trúc Hybrid Thủ Công ↔ Tự Động &amp; Lộ Trình Chuyển Hóa 4 Giai Đoạn</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Instrument+Serif:ital@0;1&family=Noto+Serif:ital,wght@0,400;0,500;1,400&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:       #f5f5f5;
+      --color-ink:         #2d3142;
+      --color-muted:       #4f5d75;
+      --color-soft:        #5a6580;
+      --color-rule:        rgba(45, 49, 66, 0.12);
+      --color-rule-solid:  #bfc0c0;
+      --color-accent:      #bf4520;
+      --color-accent-tint: rgba(191, 69, 32, 0.08);
+      --color-link:        #2e5aa8;
+      --font-sans:         'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
+      --font-serif:        'Instrument Serif', 'Noto Serif', Georgia, serif;
+      --font-mono:         'Geist Mono', ui-monospace, SFMono-Regular, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      padding: 2.5rem 2rem 4rem;
+      line-height: 1.5;
+    }
+
+    .frame { max-width: 1200px; width: 100%; margin: 0 auto; }
+
+    header {
+      border-bottom: 1px solid var(--color-rule-solid);
+      padding-bottom: 1.25rem;
+      margin-bottom: 2rem;
+    }
+
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      font-weight: 500;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.85rem, 2.8vw + 0.75rem, 2.45rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 0.65rem;
+    }
+
+    .subtitle { font-size: 0.92rem; color: var(--color-muted); max-width: 84ch; }
+
+    .section-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 1rem;
+      margin: 2rem 0 0.75rem;
+    }
+
+    .section-head h2 {
+      font-family: var(--font-serif);
+      font-size: 1.45rem;
+      font-weight: 400;
+      color: var(--color-ink);
+    }
+
+    .section-head .tag {
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--color-soft);
+    }
+
+    .diagram-container { width: 100%; overflow-x: auto; margin-bottom: 1rem; }
+    svg { width: 100%; min-width: 1120px; display: block; }
+
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 1rem 2rem;
+      padding: 0.85rem 0;
+      border-top: 1px solid var(--color-rule);
+      border-bottom: 1px solid var(--color-rule);
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      color: var(--color-muted);
+      margin-bottom: 2rem;
+    }
+    .legend-item { display: inline-flex; align-items: center; gap: 0.5rem; }
+    .swatch { width: 14px; height: 14px; border-radius: 3px; display: inline-block; }
+    .swatch-focal { background: var(--color-accent-tint); border: 1.2px solid var(--color-accent); }
+    .swatch-backend { background: #ffffff; border: 1px solid var(--color-ink); }
+    .swatch-store { background: rgba(45,49,66,0.05); border: 1px solid var(--color-muted); }
+    .swatch-ext { background: rgba(45,49,66,0.03); border: 1px solid rgba(45,49,66,0.30); }
+    .line-swatch { width: 22px; height: 0; display: inline-block; border-top: 1.4px solid var(--color-accent); }
+    .line-swatch.link { border-top-color: var(--color-link); }
+    .line-swatch.dashed { border-top: 1.2px dashed var(--color-muted); }
+
+    footer {
+      margin-top: 2.5rem;
+      padding-top: 1rem;
+      border-top: 1px solid var(--color-rule);
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      color: var(--color-soft);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+    }
+
+    @media print {
+      body { padding: 1rem; }
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <header>
+      <p class="eyebrow">Master Plan · NestJS WMS + Go WCS · Manual-First, Auto-Ready</p>
+      <h1>Kiến trúc Hybrid Thủ công ↔ Tự động &amp; Lộ trình chuyển hóa</h1>
+      <p class="subtitle">
+        Một lõi <strong>NestJS WMS</strong> duy nhất vận hành song song chế độ <strong>Thủ công (PDA/Web)</strong> và chế độ <strong>Tự động (Go WCS)</strong> qua cổng <code>JobExecutionPort</code>, kèm lộ trình nâng cấp 4 giai đoạn không gián đoạn kho đang chạy.
+      </p>
+    </header>
+
+    <!-- ============================================================ -->
+    <!-- FIGURE 1: HYBRID MANUAL <-> AUTO ARCHITECTURE                -->
+    <!-- ============================================================ -->
+    <div class="section-head">
+      <h2>1. Kiến trúc Hybrid: Bật/tắt Tự động hoặc Fallback Thủ công theo từng kho</h2>
+      <span class="tag">Strategy Pattern · NestJS WMS ↔ Go WCS</span>
+    </div>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 1160 448" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="hybrid-arch-title hybrid-arch-desc">
+        <title id="hybrid-arch-title">Kiến trúc Hybrid Thủ công và Tự động giữa NestJS WMS và Go WCS</title>
+        <desc id="hybrid-arch-desc">NestJS WMS định tuyến lệnh Job qua JobExecutionPort sang ManualExecutor cho kho thủ công hoặc GoWcsExecutor sang Go WCS cho kho giả lập và kho thiết bị thật.</desc>
+        <defs>
+          <marker id="h-muted" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="h-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+          <marker id="h-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+        </defs>
+
+        <rect width="1160" height="448" fill="#f5f5f5"/>
+
+        <!-- ZONES -->
+        <!-- Left: NestJS WMS -->
+        <rect x="16" y="20" width="444" height="408" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.18)" stroke-width="1"/>
+        <rect x="32" y="12" width="268" height="16" rx="2" fill="#f5f5f5"/>
+        <text x="166" y="23" fill="#2e5aa8" font-size="8" font-family="Geist Mono, monospace" text-anchor="middle" letter-spacing="0.14em">NESTJS WMS (WAREHOUSE_STEEL_PLATE)</text>
+
+        <!-- Middle-Right: Go WCS (Optional / Plug-in) -->
+        <rect x="504" y="156" width="380" height="272" rx="8" fill="rgba(191,69,32,0.03)" stroke="rgba(191,69,32,0.35)" stroke-width="1" stroke-dasharray="5,4"/>
+        <rect x="520" y="148" width="268" height="16" rx="2" fill="#f5f5f5"/>
+        <text x="654" y="159" fill="#bf4520" font-size="8" font-family="Geist Mono, monospace" text-anchor="middle" letter-spacing="0.14em">GO WCS (CÀI THÊM KHI RÁP THIẾT BỊ)</text>
+
+        <!-- Far Right: Execution Endpoints -->
+        <rect x="916" y="20" width="228" height="408" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.14)" stroke-width="0.8"/>
+        <rect x="932" y="12" width="164" height="16" rx="2" fill="#f5f5f5"/>
+        <text x="1014" y="23" fill="#5a6580" font-size="8" font-family="Geist Mono, monospace" text-anchor="middle" letter-spacing="0.14em">HIỆN TRƯỜNG / THỰC THI</text>
+
+        <!-- ARROWS (Z-ORDER 2) -->
+        <!-- WMS Core -> JobExecutionPort -->
+        <line x1="212" y1="156" x2="260" y2="156" stroke="#2e5aa8" stroke-width="1.3" marker-end="url(#h-link)"/>
+
+        <!-- JobExecutionPort -> Manual Branch (Top straight to PDA/Web) -->
+        <path d="M 444,124 H 480 Q 488,124 488,116 V 92 Q 488,84 496,84 H 932" fill="none" stroke="#4f5d75" stroke-width="1.3" marker-end="url(#h-muted)"/>
+        <rect x="596" y="76" width="204" height="16" rx="2" fill="#f5f5f5"/>
+        <text x="698" y="87" fill="#4f5d75" font-size="8" font-family="Geist Mono, monospace" text-anchor="middle">mode = MANUAL (hoặc Fallback)</text>
+
+        <!-- JobExecutionPort -> Go WCS (Middle) -->
+        <path d="M 444,188 H 480 Q 488,188 488,196 V 232 Q 488,240 496,240 H 520" fill="none" stroke="#bf4520" stroke-width="1.4" marker-end="url(#h-accent)"/>
+        <rect x="444" y="204" width="60" height="14" rx="2" fill="#f5f5f5"/>
+        <text x="474" y="214" fill="#bf4520" font-size="7.5" font-family="Geist Mono, monospace" text-anchor="middle">POST Job</text>
+
+        <!-- Go WCS -> WMS Callback (Bottom return) -->
+        <path d="M 524,368 H 128 Q 120,368 120,360 V 272" fill="none" stroke="#2e5aa8" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#h-link)"/>
+        <rect x="240" y="360" width="212" height="16" rx="2" fill="#f5f5f5"/>
+        <text x="346" y="371" fill="#2e5aa8" font-size="8" font-family="Geist Mono, monospace" text-anchor="middle">Webhook: PICKED / COMPLETED / FAILED</text>
+
+        <!-- Go WCS -> Simulator (SIM mode) -->
+        <path d="M 864,232 H 932" fill="none" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#h-muted)"/>
+        <rect x="868" y="214" width="56" height="14" rx="2" fill="#f5f5f5"/>
+        <text x="896" y="224" fill="#4f5d75" font-size="7.5" font-family="Geist Mono, monospace" text-anchor="middle">SIM</text>
+
+        <!-- Go WCS -> Real Hardware (AUTO mode) -->
+        <path d="M 864,344 H 932" fill="none" stroke="#bf4520" stroke-width="1.4" marker-end="url(#h-accent)"/>
+        <rect x="868" y="326" width="56" height="14" rx="2" fill="#f5f5f5"/>
+        <text x="896" y="336" fill="#bf4520" font-size="7.5" font-family="Geist Mono, monospace" text-anchor="middle">REAL</text>
+
+        <!-- NODES (Z-ORDER 3) -->
+        <!-- WMS Core -->
+        <rect x="32" y="64" width="180" height="204" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="44" y="86" fill="#2e5aa8" font-size="8" font-family="Geist Mono, monospace">CORE · NESTJS</text>
+        <text x="122" y="108" fill="#2d3142" font-size="13" font-weight="600" font-family="Be Vietnam Pro, sans-serif" text-anchor="middle">WMS Nghiệp Vụ</text>
+        <line x1="44" y1="120" x2="200" y2="120" stroke="rgba(45,49,66,0.12)" stroke-width="1"/>
+        <text x="44" y="140" fill="#4f5d75" font-size="9" font-family="Be Vietnam Pro, sans-serif">• Auth / RBAC</text>
+        <text x="44" y="158" fill="#4f5d75" font-size="9" font-family="Be Vietnam Pro, sans-serif">• Material &amp; Tray</text>
+        <text x="44" y="176" fill="#4f5d75" font-size="9" font-family="Be Vietnam Pro, sans-serif">• Location (depth)</text>
+        <text x="44" y="194" fill="#4f5d75" font-size="9" font-family="Be Vietnam Pro, sans-serif">• Slotting / Planner</text>
+        <text x="44" y="212" fill="#4f5d75" font-size="9" font-family="Be Vietnam Pro, sans-serif">• Job &amp; Tồn kho</text>
+        <text x="44" y="248" fill="#5a6580" font-size="8" font-family="Geist Mono, monospace">DB: Postgres (wms)</text>
+
+        <!-- FOCAL 1: JobExecutionPort -->
+        <rect x="264" y="96" width="180" height="128" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1.2"/>
+        <text x="276" y="118" fill="#bf4520" font-size="8" font-family="Geist Mono, monospace">PORT / ROUTER</text>
+        <text x="354" y="140" fill="#2d3142" font-size="12.5" font-weight="600" font-family="Be Vietnam Pro, sans-serif" text-anchor="middle">JobExecutionPort</text>
+        <text x="354" y="162" fill="#4f5d75" font-size="8.5" font-family="Geist Mono, monospace" text-anchor="middle">execution_mode:</text>
+        <text x="354" y="180" fill="#2d3142" font-size="8.5" font-family="Geist Mono, monospace" text-anchor="middle">MANUAL | SIM | AUTO</text>
+        <text x="354" y="204" fill="#5a6580" font-size="8" font-family="Be Vietnam Pro, monospace" text-anchor="middle">Chuyển nóng không sửa code</text>
+
+        <!-- FOCAL 2: Go WCS Engine -->
+        <rect x="524" y="184" width="340" height="220" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1.2"/>
+        <text x="540" y="206" fill="#bf4520" font-size="8" font-family="Geist Mono, monospace">GO WCS BINARY · 12 BẢNG CORE</text>
+        <text x="694" y="228" fill="#2d3142" font-size="13.5" font-weight="600" font-family="Be Vietnam Pro, sans-serif" text-anchor="middle">Go WCS &amp; Device Gateway</text>
+        <line x1="540" y1="240" x2="848" y2="240" stroke="rgba(191,69,32,0.22)" stroke-width="1"/>
+        <text x="540" y="262" fill="#2d3142" font-size="9.5" font-family="Be Vietnam Pro, sans-serif">• <tspan font-weight="600">LocationBinding:</tspan> location_code ↔ node_id / plc_slot</text>
+        <text x="540" y="282" fill="#2d3142" font-size="9.5" font-family="Be Vietnam Pro, sans-serif">• <tspan font-weight="600">MapGraph:</tspan> SubMap, Node, Edge, Dijkstra đa tầng</text>
+        <text x="540" y="302" fill="#2d3142" font-size="9.5" font-family="Be Vietnam Pro, sans-serif">• <tspan font-weight="600">Navi:</tspan> Redis reserve lock, Polygon check, Unloop</text>
+        <text x="540" y="322" fill="#2d3142" font-size="9.5" font-family="Be Vietnam Pro, sans-serif">• <tspan font-weight="600">Gateway:</tspan> Shuttle TCP/MQTT, Modbus, Siemens S7</text>
+        <text x="540" y="352" fill="#4f5d75" font-size="8.5" font-family="Geist Mono, monospace">Postgres + TimescaleDB (tracePlay) · Redis · EMQX</text>
+        <text x="540" y="384" fill="#5a6580" font-size="8" font-family="Geist Mono, monospace">Tách biệt hoàn toàn khỏi wms_db</text>
+
+        <!-- Right 1: Manual Worker / PDA -->
+        <rect x="936" y="48" width="192" height="84" rx="6" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+        <text x="948" y="70" fill="#5a6580" font-size="8" font-family="Geist Mono, monospace">THỦ CÔNG / FALLBACK</text>
+        <text x="1032" y="92" fill="#2d3142" font-size="12" font-weight="600" font-family="Be Vietnam Pro, sans-serif" text-anchor="middle">Công Nhân (PDA / Web)</text>
+        <text x="1032" y="114" fill="#4f5d75" font-size="8.5" font-family="Be Vietnam Pro, sans-serif" text-anchor="middle">Quét QR &amp; bấm xác nhận</text>
+
+        <!-- Right 2: Simulator -->
+        <rect x="936" y="184" width="192" height="92" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3"/>
+        <text x="948" y="206" fill="#5a6580" font-size="8" font-family="Geist Mono, monospace">GIẢ LẬP (SIMULATOR)</text>
+        <text x="1032" y="228" fill="#2d3142" font-size="12" font-weight="600" font-family="Be Vietnam Pro, sans-serif" text-anchor="middle">Xe &amp; PLC Ảo</text>
+        <text x="1032" y="250" fill="#4f5d75" font-size="8.5" font-family="Be Vietnam Pro, sans-serif" text-anchor="middle">Test full luồng trước khi</text>
+        <text x="1032" y="264" fill="#4f5d75" font-size="8.5" font-family="Be Vietnam Pro, sans-serif" text-anchor="middle">ráp thiết bị vật lý</text>
+
+        <!-- Right 3: Real Hardware -->
+        <rect x="936" y="304" width="192" height="100" rx="6" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+        <text x="948" y="326" fill="#bf4520" font-size="8" font-family="Geist Mono, monospace">TỰ ĐỘNG HÓA THẬT</text>
+        <text x="1032" y="348" fill="#2d3142" font-size="12" font-weight="600" font-family="Be Vietnam Pro, sans-serif" text-anchor="middle">Shuttle · Lifter · PLC</text>
+        <text x="1032" y="370" fill="#4f5d75" font-size="8.5" font-family="Geist Mono, monospace" text-anchor="middle">TCP :40002 · MQTT QoS 2</text>
+        <text x="1032" y="388" fill="#5a6580" font-size="8.5" font-family="Geist Mono, monospace" text-anchor="middle">Modbus · Siemens S7</text>
+      </svg>
+    </div>
+
+    <div class="legend" aria-label="Chú giải">
+      <span class="legend-item"><span class="swatch swatch-focal"></span>Điểm rẽ nhánh &amp; Lõi điều phối Go WCS</span>
+      <span class="legend-item"><span class="swatch swatch-backend"></span>Lõi nghiệp vụ NestJS WMS</span>
+      <span class="legend-item"><span class="swatch swatch-store"></span>Môi trường giả lập Simulator</span>
+      <span class="legend-item"><span class="swatch swatch-ext"></span>Thực thi hiện trường (Người / Xe / PLC)</span>
+      <span class="legend-item"><span class="line-swatch"></span>Luồng điều khiển tự động</span>
+      <span class="legend-item"><span class="line-swatch link"></span>API / Webhook đồng bộ tồn kho</span>
+      <span class="legend-item"><span class="line-swatch dashed"></span>Luồng thủ công / Giả lập</span>
+    </div>
+
+    <!-- ============================================================ -->
+    <!-- FIGURE 2: 4-PHASE GRADUAL MIGRATION ROADMAP                  -->
+    <!-- ============================================================ -->
+    <div class="section-head">
+      <h2>2. Lộ trình chuyển hóa 4 giai đoạn (An toàn — Không gián đoạn vận hành)</h2>
+      <span class="tag">Roadmap · Phase 0 → Phase 3</span>
+    </div>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 1160 248" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="roadmap-4phase-title roadmap-4phase-desc">
+        <title id="roadmap-4phase-title">Lộ trình chuyển hóa 4 giai đoạn từ WMS thủ công sang WCS tự động</title>
+        <desc id="roadmap-4phase-desc">Bốn giai đoạn tuần tự: Gỡ trói DB trong warehouse_steel_plate, chuẩn hóa chế độ Thủ công Manual-First, dựng Go WCS kèm Simulator, và cắm thiết bị thật vận hành Hybrid.</desc>
+        <defs>
+          <marker id="r-arr" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="r-acc" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+        </defs>
+
+        <rect width="1160" height="248" fill="#f5f5f5"/>
+
+        <!-- Connecting arrows -->
+        <line x1="276" y1="120" x2="308" y2="120" stroke="#4f5d75" stroke-width="1.3" marker-end="url(#r-arr)"/>
+        <line x1="564" y1="120" x2="596" y2="120" stroke="#bf4520" stroke-width="1.3" marker-end="url(#r-acc)"/>
+        <line x1="852" y1="120" x2="884" y2="120" stroke="#bf4520" stroke-width="1.3" marker-end="url(#r-acc)"/>
+
+        <!-- Phase 0 -->
+        <rect x="20" y="24" width="256" height="200" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="36" y="48" fill="#2e5aa8" font-size="8" font-family="Geist Mono, monospace">GIAI ĐOẠN 0 · 1–2 NGÀY</text>
+        <text x="36" y="70" fill="#2d3142" font-size="13" font-weight="600" font-family="Be Vietnam Pro, sans-serif">Gỡ trói Schema DB</text>
+        <line x1="36" y1="82" x2="260" y2="82" stroke="rgba(45,49,66,0.12)" stroke-width="1"/>
+        <text x="36" y="104" fill="#4f5d75" font-size="9" font-family="Be Vietnam Pro, sans-serif">• Location.node_id → nullable</text>
+        <text x="36" y="124" fill="#4f5d75" font-size="9" font-family="Be Vietnam Pro, sans-serif">• Đổi Cascade → SetNull</text>
+        <text x="36" y="144" fill="#4f5d75" font-size="9" font-family="Be Vietnam Pro, sans-serif">• Thêm Location.depth &amp; UQ(code)</text>
+        <text x="36" y="164" fill="#4f5d75" font-size="9" font-family="Be Vietnam Pro, sans-serif">• Planner đọc location.depth</text>
+        <text x="36" y="204" fill="#5a6580" font-size="8" font-family="Geist Mono, monospace">✓ App Steel Plate chạy 100% như cũ</text>
+
+        <!-- Phase 1 -->
+        <rect x="312" y="24" width="252" height="200" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="328" y="48" fill="#2e5aa8" font-size="8" font-family="Geist Mono, monospace">GIAI ĐOẠN 1 · 1 TUẦN</text>
+        <text x="328" y="70" fill="#2d3142" font-size="13" font-weight="600" font-family="Be Vietnam Pro, sans-serif">Chuẩn hóa Thủ Công</text>
+        <line x1="328" y1="82" x2="548" y2="82" stroke="rgba(45,49,66,0.12)" stroke-width="1"/>
+        <text x="328" y="104" fill="#4f5d75" font-size="9" font-family="Be Vietnam Pro, sans-serif">• Thêm Warehouse.execution_mode</text>
+        <text x="328" y="124" fill="#4f5d75" font-size="9" font-family="Be Vietnam Pro, sans-serif">• Tạo interface JobExecutionPort</text>
+        <text x="328" y="144" fill="#4f5d75" font-size="9" font-family="Be Vietnam Pro, sans-serif">• Viết ManualExecutor (PDA/Web)</text>
+        <text x="328" y="164" fill="#4f5d75" font-size="9" font-family="Be Vietnam Pro, sans-serif">• Tạo kho mới không cần Node</text>
+        <text x="328" y="204" fill="#5a6580" font-size="8" font-family="Geist Mono, monospace">✓ Chạy kho thủ công ngay lập tức</text>
+
+        <!-- Phase 2 (Focal) -->
+        <rect x="600" y="24" width="252" height="200" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1.2"/>
+        <text x="616" y="48" fill="#bf4520" font-size="8" font-family="Geist Mono, monospace">GIAI ĐOẠN 2 · 2–4 TUẦN</text>
+        <text x="616" y="70" fill="#2d3142" font-size="13" font-weight="600" font-family="Be Vietnam Pro, sans-serif">Dựng Go WCS + Sim</text>
+        <line x1="616" y1="82" x2="836" y2="82" stroke="rgba(191,69,32,0.22)" stroke-width="1"/>
+        <text x="616" y="104" fill="#2d3142" font-size="9" font-family="Be Vietnam Pro, sans-serif">• Tạo repo go-wcs (12 bảng core)</text>
+        <text x="616" y="124" fill="#2d3142" font-size="9" font-family="Be Vietnam Pro, sans-serif">• LocationBinding + Dijkstra + Lock</text>
+        <text x="616" y="144" fill="#2d3142" font-size="9" font-family="Be Vietnam Pro, sans-serif">• Viết gateway/simulator + EMQX</text>
+        <text x="616" y="164" fill="#2d3142" font-size="9" font-family="Be Vietnam Pro, sans-serif">• Nối GoWcsExecutor + Webhook</text>
+        <text x="616" y="204" fill="#bf4520" font-size="8" font-family="Geist Mono, monospace">✓ Test full tự động bằng xe ảo</text>
+
+        <!-- Phase 3 -->
+        <rect x="888" y="24" width="252" height="200" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1.2"/>
+        <text x="904" y="48" fill="#bf4520" font-size="8" font-family="Geist Mono, monospace">GIAI ĐOẠN 3 · KHI RÁP MÁY</text>
+        <text x="904" y="70" fill="#2d3142" font-size="13" font-weight="600" font-family="Be Vietnam Pro, sans-serif">Cắm Thiết Bị &amp; Hybrid</text>
+        <line x1="904" y1="82" x2="1124" y2="82" stroke="rgba(191,69,32,0.22)" stroke-width="1"/>
+        <text x="904" y="104" fill="#2d3142" font-size="9" font-family="Be Vietnam Pro, sans-serif">• Cắm driver Shuttle TCP/MQTT</text>
+        <text x="904" y="124" fill="#2d3142" font-size="9" font-family="Be Vietnam Pro, sans-serif">• Cắm driver Modbus / Siemens S7</text>
+        <text x="904" y="144" fill="#2d3142" font-size="9" font-family="Be Vietnam Pro, sans-serif">• Bật AUTO từng kho / từng khu</text>
+        <text x="904" y="164" fill="#2d3142" font-size="9" font-family="Be Vietnam Pro, sans-serif">• Giữ nút Fallback về MANUAL</text>
+        <text x="904" y="204" fill="#bf4520" font-size="8" font-family="Geist Mono, monospace">✓ Không sửa code WMS khi đổi xe</text>
+      </svg>
+    </div>
+
+    <footer>
+      <span>Smart Warehouse Gradual Migration Blueprint · Styled with cathrynlavery/diagram-design</span>
+      <span>D:\Projects\shuttle_megvii\docs\smart_warehouse_migration_roadmap.html</span>
+    </footer>
+  </div>
+</body>
+</html>

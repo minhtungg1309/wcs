@@ -1,0 +1,659 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WCS · Sơ đồ dữ liệu</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --background: #f5f5f5; --content: #f8fafc; --card: #ffffff;
+      --border: rgba(45,49,66,0.14); --foreground: #2d3142; --muted-foreground: #5a6580;
+      --primary: #076eb8; --primary-foreground: #ffffff;
+      --chart-1: #076eb8; --chart-2: #16a34a; --chart-3: #d97706;
+      --chart-4: #bf4520; --chart-5: #7c3aed; --chart-6: #0d9488;
+      --font-sans: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      --font-mono: ui-monospace, 'Cascadia Code', Consolas, monospace;
+    }
+    body { font-family: var(--font-sans); background: var(--background); color: var(--foreground); line-height: 1.5; min-height: 100vh; }
+    .page { max-width: 100%; width: 100%; margin: 0 auto; padding: 16px 20px 32px; display: flex; flex-direction: column; gap: 14px; }
+    .doc-header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; padding-bottom: 14px; border-bottom: 1px solid var(--border); }
+    .eyebrow { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted-foreground); margin-bottom: 4px; }
+    h1 { font-size: 26px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.2; }
+    .subtitle { font-size: 13px; color: var(--muted-foreground); margin-top: 4px; max-width: 920px; }
+    .stats { display: flex; flex-wrap: wrap; gap: 8px; }
+    .stat-pill { padding: 6px 12px; border-radius: 8px; background: var(--card); border: 1px solid var(--border); font-size: 12px; }
+    .stat-pill span { color: var(--muted-foreground); }
+    .stat-pill strong { margin-left: 6px; font-family: var(--font-mono); }
+    .toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+    .tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+    .tab-btn { padding: 6px 11px; border-radius: 8px; font-size: 12px; font-weight: 500; border: 1px solid var(--border); background: var(--card); color: var(--muted-foreground); cursor: pointer; transition: all 0.15s ease; }
+    .tab-btn:hover { color: var(--foreground); border-color: var(--primary); }
+    .tab-btn.active { background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); }
+    .search-group { display: flex; align-items: center; gap: 8px; }
+    .search-input { width: 260px; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--card); font-size: 12px; color: var(--foreground); outline: none; }
+    .search-input:focus { border-color: var(--primary); }
+    .workspace { display: grid; grid-template-columns: 1fr 370px; gap: 14px; align-items: start; }
+    .workspace.inspector-hidden { grid-template-columns: 1fr; }
+    .workspace.inspector-hidden .inspector { display: none; }
+    @media (max-width: 1120px) { .workspace { grid-template-columns: 1fr; } }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+    .canvas-card.is-fullscreen { position: fixed; inset: 0; z-index: 9999; border-radius: 0; border: none; display: flex; flex-direction: column; }
+    .canvas-card.is-fullscreen .svg-viewport { height: calc(100vh - 48px); max-height: none; flex: 1; }
+    .canvas-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--border); font-size: 12px; }
+    .legend { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+    .legend-item { display: inline-flex; align-items: center; gap: 5px; color: var(--muted-foreground); font-size: 11.5px; }
+    .dot { width: 9px; height: 9px; border-radius: 3px; display: inline-block; }
+    .zoom-controls { display: flex; align-items: center; gap: 6px; font-family: var(--font-mono); color: var(--muted-foreground); }
+    .zoom-btn { padding: 3px 9px; border-radius: 6px; border: 1px solid var(--border); background: var(--card); color: var(--foreground); cursor: pointer; font-size: 12px; }
+    .zoom-btn:hover { border-color: var(--primary); color: var(--primary); }
+    .svg-viewport { width: 100%; overflow: auto; background: var(--content); padding: 12px; height: calc(100vh - 210px); min-height: 640px; cursor: grab; }
+    .svg-viewport.dragging { cursor: grabbing; user-select: none; }
+    .erd-node { cursor: grab; transition: opacity 0.18s ease; }
+    .erd-node.dragging-node { cursor: grabbing; }
+    .erd-node.dimmed { opacity: 0.48; }
+    .erd-edge { fill: none; transition: opacity 0.18s ease, stroke-width 0.18s ease; }
+    .erd-edge.dimmed { opacity: 0.16; }
+    .erd-edge.highlighted { opacity: 1; }
+    .drag-hint { font-size: 11px; color: var(--muted-foreground); white-space: nowrap; }
+    .inspector { padding: 16px; display: flex; flex-direction: column; gap: 14px; max-height: calc(100vh - 160px); overflow-y: auto; }
+    .insp-label { font-family: var(--font-mono); font-size: 11px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--muted-foreground); }
+    .insp-title { font-size: 15px; font-weight: 700; margin-top: 2px; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+    .insp-desc { font-size: 12px; color: var(--muted-foreground); margin-top: 4px; }
+    .insp-section-title { font-size: 12px; font-weight: 600; margin-bottom: 6px; }
+    .col-list { border-radius: 8px; background: var(--content); border: 1px solid var(--border); padding: 4px 12px; }
+    .col-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--border); font-size: 12px; }
+    .col-row:last-child { border-bottom: none; }
+    .col-name { font-family: var(--font-mono); font-weight: 500; }
+    .col-type { font-family: var(--font-mono); font-size: 11px; color: var(--muted-foreground); }
+    .flag { padding: 1px 5px; border-radius: 4px; font-family: var(--font-mono); font-size: 10.5px; border: 1px solid var(--border); background: var(--card); color: var(--muted-foreground); }
+    .flag.pk { background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); }
+    .rel-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .rel-chip { display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--content); font-family: var(--font-mono); font-size: 11px; color: var(--foreground); cursor: pointer; }
+    .rel-chip:hover { border-color: var(--primary); color: var(--primary); }
+    .invariants { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+    @media (max-width: 900px) { .invariants { grid-template-columns: 1fr; } }
+    .inv-card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+    .inv-eyebrow { font-family: var(--font-mono); font-size: 11px; font-weight: 600; margin-bottom: 4px; }
+    .inv-title { font-size: 14px; font-weight: 600; margin-bottom: 6px; }
+    .inv-card p { font-size: 12px; color: var(--muted-foreground); line-height: 1.6; }
+    code { font-family: var(--font-mono); font-size: 11.5px; background: rgba(45,49,66,0.06); padding: 1px 4px; border-radius: 4px; }
+    .modes{display:flex;flex-wrap:wrap;gap:6px;margin:14px 0 4px}
+    .modes a,.eyebrow a{color:var(--foreground)}
+    .modes a{padding:8px 14px;border:1px solid var(--border);border-radius:6px;text-decoration:none;font:600 13px system-ui}
+    .modes a[aria-current=page]{background:#203854;color:white}
+    .rel-chip,.col-row,.insp-title{overflow-wrap:anywhere;white-space:normal;max-width:100%}
+    .workspace,.canvas-card,.search-group,.search-input,.inspector{min-width:0}
+    .inv-card{overflow-wrap:anywhere}
+    @media(max-width:700px){.workspace{display:block}.search-group,.search-input{max-width:100%}.stats,.canvas-bar,.toolbar{flex-wrap:wrap}.inspector{margin-top:1rem}.rel-chip{flex-wrap:wrap}}
+  </style>
+</head>
+<body>
+  <div class="page">
+    <header class="doc-header">
+      <div>
+        <div class="eyebrow"><a href="01_SYSTEM_ARCHITECTURE.html">← Kiến trúc WCS</a> · PostgreSQL / wcs · <a href="02_DATABASE_DESIGN.md">Thuyết minh</a></div>
+        <h1>Dữ liệu điều phối kho</h1>
+        <p class="subtitle" id="mode-note"></p>
+        <nav class="modes"><a data-mode="target" href="?schema=target">Thiết kế đích · 35 bảng</a><a data-mode="current" href="?schema=current">Migration · 25 bảng</a></nav>
+      </div>
+      <div class="stats">
+        <div class="stat-pill"><span>Bảng</span><strong id="stat-tables">0</strong></div>
+        <div class="stat-pill"><span>Quan hệ</span><strong id="stat-rels">0</strong></div>
+        <div class="stat-pill"><span>Cột</span><strong id="stat-cols">0</strong></div>
+      </div>
+    </header>
+
+    <div class="toolbar">
+      <div id="domain-tabs" class="tabs"></div>
+      <div class="search-group">
+        <input id="search-input" type="text" class="search-input" placeholder="Tìm bảng hoặc tên cột..." />
+        <button id="reset-btn" type="button" class="tab-btn" title="Đặt lại bộ lọc và vị trí các bảng đã kéo thả">Đặt lại</button>
+      </div>
+    </div>
+
+    <div id="workspace" class="workspace">
+      <section id="canvas-card" class="card canvas-card">
+        <div class="canvas-bar">
+          <div class="legend">
+            <strong style="color: var(--foreground)">Miền:</strong>
+            <span class="legend-item"><span class="dot" style="background: var(--chart-1)"></span>Bản đồ &amp; vị trí</span>
+            <span class="legend-item"><span class="dot" style="background: var(--chart-2)"></span>Thiết bị &amp; Runtime</span>
+            <span class="legend-item"><span class="dot" style="background: var(--chart-3)"></span>Thực thi (Job→Cmd)</span>
+            <span class="legend-item"><span class="dot" style="background: var(--chart-4)"></span>Giao thông &amp; Bàn giao</span>
+            <span class="legend-item"><span class="dot" style="background: var(--chart-5)"></span>Kafka Inbox/Outbox/DLQ</span>
+            <span class="legend-item"><span class="dot" style="background: var(--chart-6)"></span>Lịch sử &amp; sự cố</span>
+          </div>
+          <div class="zoom-controls">
+            <span class="drag-hint">Kéo bảng để sắp xếp</span>
+            <button id="zoom-out" type="button" class="zoom-btn">-</button>
+            <span id="zoom-label" style="width: 42px; text-align: center;">75%</span>
+            <button id="zoom-in" type="button" class="zoom-btn">+</button>
+            <button id="zoom-fit" type="button" class="zoom-btn">Fit</button>
+            <button id="toggle-inspector" type="button" class="zoom-btn">Ẩn chi tiết</button>
+            <button id="toggle-fullscreen" type="button" class="zoom-btn">⛶ Toàn màn hình</button>
+          </div>
+        </div>
+        <div id="svg-viewport" class="svg-viewport">
+          <svg role="img" aria-labelledby="erd-title erd-desc" id="erd-svg" xmlns="http://www.w3.org/2000/svg" style="display: block;"><title id="erd-title">Quan hệ dữ liệu WCS</title><desc id="erd-desc">Mũi tên từ bảng chứa khóa ngoại đến bảng được tham chiếu.</desc></svg>
+        </div>
+      </section>
+
+      <aside class="card inspector">
+        <div>
+          <div class="insp-label">Chi tiết bảng</div>
+          <h2 id="insp-title" class="insp-title">Chọn một bảng</h2>
+          <p id="insp-desc" class="insp-desc"></p>
+        </div>
+        <div id="insp-body" style="display: flex; flex-direction: column; gap: 12px;"></div>
+      </aside>
+    </div>
+
+    <section class="invariants">
+      <div class="inv-card"><div class="inv-title">01 · Địa chỉ vật lý</div><p>Migration dùng warehouses và location_bindings. Thiết kế đích tách sites, danh mục vị trí và điểm tiếp cận.</p></div>
+      <div class="inv-card"><div class="inv-title">02 · Xác nhận kết quả</div><p>Mỗi movement có thể cần nhiều step. ACK chưa xác nhận đặt khay. Chỉ một kết quả có hiệu lực được ghi vào outbox.</p></div>
+      <div class="inv-card"><div class="inv-title">03 · Phục hồi</div><p>Thiết kế đích lưu lý do chờ, bằng chứng bàn giao và hồ sơ đối soát. Khi chưa rõ vị trí khay, giữ quyền sử dụng tài nguyên.</p></div>
+    </section>
+  </div>
+
+  <script>
+    const DOMAINS = {
+      all:         { label: 'Tất cả',             colorVar: '--primary' },
+      map:         { label: 'Bản đồ & Binding',   colorVar: '--chart-1' },
+      device:      { label: 'Thiết bị & Kiện',    colorVar: '--chart-2' },
+      execution:   { label: 'Thực thi',           colorVar: '--chart-3' },
+      traffic:     { label: 'Giao thông & Lease', colorVar: '--chart-4' },
+      integration: { label: 'Kafka Inbox/Outbox', colorVar: '--chart-5' },
+      history:     { label: 'Telemetry & Lỗi',    colorVar: '--chart-6' },
+    };
+    const ADDED_TABLES = new Set([
+      'job_transitions', 'step_waits', 'command_receipts', 'handover_events',
+      'reconciliation_cases', 'route_plans', 'traffic_blockers', 'simulation_runs'
+    ]);
+    const TABLE_ORDER = [
+      'sites', 'warehouses', 'operational_areas', 'map_versions', 'sub_maps', 'nodes', 'edges',
+      'stations', 'topology_links', 'traffic_zones', 'location_catalog', 'location_bindings', 'binding_access_points',
+      'devices', 'device_runtime', 'load_unit_runtime',
+      'execution_jobs', 'execution_movements', 'steps', 'step_dependencies', 'commands',
+      'job_transitions', 'step_waits', 'command_receipts',
+      'station_flows', 'resource_leases', 'handover_events', 'route_plans', 'traffic_blockers',
+      'wcs_inbox', 'wcs_outbox', 'wcs_dlq',
+      'device_events', 'abnormals', 'alarms', 'reconciliation_cases', 'simulation_runs'
+    ];
+
+    // Self-contained snapshots. Design follows 02_DATABASE_ERD.dbml.
+    const design = {tables: [
+      {"id":"sites","domain":"map","desc":"Khai báo Site / Kho trong WCS (đa kho trên 1 hệ thống). Chạy độc lập bằng site_code; nối với mọi WMS bằng external_site_id khi ghép. Kiểm tra chéo environment (SIMULATION | PRODUCTION).","cols":[{"name":"id","type":"uuid","flags":["PK"],"required":true},{"name":"external_site_id","type":"varchar(128)","flags":["UQ"],"required":false},{"name":"site_code","type":"varchar(100)","flags":["UQ"],"required":true},{"name":"name","type":"varchar(255)","flags":[],"required":true},{"name":"environment","type":"varchar(24)","flags":[],"required":true},{"name":"mode","type":"varchar(32)","flags":[],"required":true},{"name":"status","type":"varchar(32)","flags":[],"required":true},{"name":"created_at","type":"timestamptz","flags":[],"required":true},{"name":"updated_at","type":"timestamptz","flags":[],"required":true}],"keys":[]},
+      {"id":"operational_areas","domain":"map","desc":"Phân khu vận hành theo công nghệ (DIRECT_STORAGE | SHUTTLE_GRID | FREE_SPACE | CONVEYOR_NETWORK | HYBRID). Gắn workflow_strategy plugin riêng cho từng khu.","cols":[{"name":"id","type":"uuid","flags":["PK"],"required":true},{"name":"site_id","type":"uuid","flags":["FK"],"required":true},{"name":"code","type":"varchar(64)","flags":[],"required":true},{"name":"name","type":"varchar(255)","flags":[],"required":true},{"name":"area_type","type":"varchar(32)","flags":[],"required":true},{"name":"dispatch_owner","type":"varchar(24)","flags":[],"required":true},{"name":"workflow_strategy","type":"varchar(64)","flags":[],"required":false},{"name":"attributes","type":"jsonb","flags":[],"required":true},{"name":"created_at","type":"timestamptz","flags":[],"required":true}],"keys":["(site_id, code) [unique]"]},
+      {"id":"map_versions","domain":"map","desc":"Quản lý phiên bản bản đồ (DRAFT | PUBLISHED | RETIRED) theo quy trình Draft → Validate → Publish học từ Megvii. Lệnh đang chạy giữ cố định map_version_id cũ.","cols":[{"name":"id","type":"uuid","flags":["PK"],"required":true},{"name":"site_id","type":"uuid","flags":["FK"],"required":true},{"name":"revision","type":"bigint","flags":[],"required":true},{"name":"catalog_revision","type":"bigint","flags":[],"required":true},{"name":"status","type":"varchar(16)","flags":[],"required":true},{"name":"published_at","type":"timestamptz","flags":[],"required":false},{"name":"created_at","type":"timestamptz","flags":[],"required":true}],"keys":["(site_id, revision) [unique]"]},
+      {"id":"sub_maps","domain":"map","desc":"Bản đồ con cho từng tầng / khu vực với hệ tọa độ riêng: SLOT_ADDRESS (Tháp 0D), LINEAR_1D (Băng tải), GRID_MM (Shuttle), CONTINUOUS_MM (Sàn AMR có ảnh nền CAD/SLAM).","cols":[{"name":"id","type":"uuid","flags":["PK"],"required":true},{"name":"site_id","type":"uuid","flags":["FK"],"required":true},{"name":"area_id","type":"uuid","flags":["FK"],"required":true},{"name":"map_version_id","type":"uuid","flags":["FK"],"required":true},{"name":"code","type":"varchar(64)","flags":[],"required":true},{"name":"floor_no","type":"int","flags":[],"required":true},{"name":"coordinate_system","type":"varchar(24)","flags":[],"required":true},{"name":"width_mm","type":"int","flags":[],"required":true},{"name":"height_mm","type":"int","flags":[],"required":true},{"name":"origin_x_mm","type":"int","flags":[],"required":true},{"name":"origin_y_mm","type":"int","flags":[],"required":true},{"name":"background_url","type":"varchar(512)","flags":[],"required":false},{"name":"attributes","type":"jsonb","flags":[],"required":true},{"name":"is_active","type":"boolean","flags":[],"required":true},{"name":"created_at","type":"timestamptz","flags":[],"required":true}],"keys":["(site_id, code, map_version_id) [unique]"]},
+      {"id":"nodes","domain":"map","desc":"Đỉnh đồ thị không gian (x, y, z mm, heading_deg) + required_capabilities + attributes JSONB (rail_type 1=ray mẹ/2=ray con, no_rotate, no_avoid, qr_code).","cols":[{"name":"id","type":"uuid","flags":["PK"],"required":true},{"name":"sub_map_id","type":"uuid","flags":["FK"],"required":true},{"name":"code","type":"varchar(64)","flags":[],"required":true},{"name":"x","type":"int","flags":[],"required":true},{"name":"y","type":"int","flags":[],"required":true},{"name":"z","type":"int","flags":[],"required":true},{"name":"heading_deg","type":"smallint","flags":[],"required":true},{"name":"point_type","type":"varchar(32)","flags":[],"required":true},{"name":"required_capabilities","type":"text[]","flags":[],"required":true},{"name":"attributes","type":"jsonb","flags":[],"required":true},{"name":"is_enabled","type":"boolean","flags":[],"required":true}],"keys":["(sub_map_id, code) [unique]"]},
+      {"id":"edges","domain":"map","desc":"Cạnh di chuyển có hướng (LINE | BEZIER | ARC), thay thế hoàn toàn Direction_group cũ. Kiểm soát tốc độ, tải trọng limit_weight_kg và required_capabilities.","cols":[{"name":"id","type":"uuid","flags":["PK"],"required":true},{"name":"sub_map_id","type":"uuid","flags":["FK"],"required":true},{"name":"from_node_id","type":"uuid","flags":["FK"],"required":true},{"name":"to_node_id","type":"uuid","flags":["FK"],"required":true},{"name":"edge_type","type":"varchar(16)","flags":[],"required":true},{"name":"distance_mm","type":"int","flags":[],"required":true},{"name":"cost_weight","type":"int","flags":[],"required":true},{"name":"max_velocity_mms","type":"int","flags":[],"required":false},{"name":"limit_weight_kg","type":"numeric(10,2)","flags":[],"required":false},{"name":"required_capabilities","type":"text[]","flags":[],"required":true},{"name":"control_points","type":"jsonb","flags":[],"required":false},{"name":"attributes","type":"jsonb","flags":[],"required":true},{"name":"is_enabled","type":"boolean","flags":[],"required":true}],"keys":["(sub_map_id, from_node_id, to_node_id) [unique]"]},
+      {"id":"stations","domain":"map","desc":"Trạm thao tác & bàn giao (HANDOFF, BUFFER, ELEVATOR_PORT, CONVEYOR_PORT, CHARGE, WORKSTATION). Hỗ trợ carry_mode (CARRY_LOAD | CARRY_DEVICE).","cols":[{"name":"id","type":"uuid","flags":["PK"],"required":true},{"name":"site_id","type":"uuid","flags":["FK"],"required":true},{"name":"area_id","type":"uuid","flags":["FK"],"required":true},{"name":"map_version_id","type":"uuid","flags":["FK"],"required":true},{"name":"sub_map_id","type":"uuid","flags":["FK"],"required":false},{"name":"node_id","type":"uuid","flags":["FK"],"required":false},{"name":"code","type":"varchar(64)","flags":[],"required":true},{"name":"station_type","type":"varchar(32)","flags":[],"required":true},{"name":"carry_mode","type":"varchar(24)","flags":[],"required":true},{"name":"capacity","type":"int","flags":[],"required":true},{"name":"attributes","type":"jsonb","flags":[],"required":true},{"name":"status","type":"varchar(32)","flags":[],"required":true}],"keys":["(map_version_id, code) [unique]"]},
+      {"id":"topology_links","domain":"map","desc":"Cầu nối N–N xuyên tầng / xuyên khu vực (VERTICAL_ELEVATOR nối 10 tầng, CONVEYOR_BRIDGE, AREA_GATE nối Tháp M1 ↔ Sàn AMR, RAMP).","cols":[{"name":"id","type":"uuid","flags":["PK"],"required":true},{"name":"map_version_id","type":"uuid","flags":["FK"],"required":true},{"name":"from_station_id","type":"uuid","flags":["FK"],"required":true},{"name":"to_station_id","type":"uuid","flags":["FK"],"required":true},{"name":"link_type","type":"varchar(32)","flags":[],"required":true},{"name":"required_capabilities","type":"text[]","flags":[],"required":true},{"name":"travel_cost_ms","type":"int","flags":[],"required":true},{"name":"bidirectional","type":"boolean","flags":[],"required":true},{"name":"attributes","type":"jsonb","flags":[],"required":true},{"name":"is_enabled","type":"boolean","flags":[],"required":true}],"keys":["(map_version_id, from_station_id, to_station_id, link_type) [unique]"]},
+      {"id":"traffic_zones","domain":"map","desc":"Vùng kiểm soát giao thông & an toàn (CAPACITY_LIMIT giới hạn số xe, SAFETY_INTERLOCK cửa cuốn an toàn, EXCLUSIVE, NO_ENTRY).","cols":[{"name":"id","type":"uuid","flags":["PK"],"required":true},{"name":"map_version_id","type":"uuid","flags":["FK"],"required":true},{"name":"sub_map_id","type":"uuid","flags":["FK"],"required":false},{"name":"code","type":"varchar(64)","flags":[],"required":true},{"name":"zone_type","type":"varchar(32)","flags":[],"required":true},{"name":"max_devices","type":"int","flags":[],"required":true},{"name":"node_codes","type":"text[]","flags":[],"required":true},{"name":"geometry","type":"jsonb","flags":[],"required":true},{"name":"is_locked","type":"boolean","flags":[],"required":true}],"keys":["(map_version_id, code) [unique]"]},
+      {"id":"location_catalog","domain":"map","desc":"Danh mục ô vị trí đồng bộ 1 chiều từ WMS qua SyncLocationCatalog (chỉ đọc ở WCS). Tách hẳn vòng đời ô nghiệp vụ WMS khỏi bản đồ kỹ thuật WCS.","cols":[{"name":"id","type":"uuid","flags":["PK"],"required":true},{"name":"site_id","type":"uuid","flags":["FK"],"required":true},{"name":"external_location_id","type":"varchar(128)","flags":[],"required":true},{"name":"location_code","type":"varchar(128)","flags":[],"required":true},{"name":"location_type","type":"varchar(24)","flags":[],"required":true},{"name":"wms_enabled","type":"boolean","flags":[],"required":true},{"name":"catalog_revision","type":"bigint","flags":[],"required":true},{"name":"metadata","type":"jsonb","flags":[],"required":true},{"name":"synced_at","type":"timestamptz","flags":[],"required":true}],"keys":["(site_id, external_location_id) [unique]","(site_id, id, external_location_id) [unique]"]},
+      {"id":"location_bindings","domain":"map","desc":"Ô vật lý của WCS theo phiên bản bản đồ. Cho phép tạo và chạy SIM trước khi ghép ID vị trí WMS.","cols":[{"name":"id","type":"uuid","flags":["PK"],"required":true},{"name":"site_id","type":"uuid","flags":["FK"],"required":true},{"name":"map_version_id","type":"uuid","flags":["FK"],"required":true},{"name":"catalog_id","type":"uuid","flags":["FK"],"required":false},{"name":"external_location_id","type":"varchar(128)","flags":[],"required":false},{"name":"location_code","type":"varchar(128)","flags":[],"required":true},{"name":"location_type","type":"varchar(24)","flags":[],"required":true},{"name":"binding_type","type":"varchar(24)","flags":[],"required":true},{"name":"physical_slot_ref","type":"varchar(128)","flags":[],"required":true},{"name":"area_id","type":"uuid","flags":["FK"],"required":true},{"name":"lane_code","type":"varchar(64)","flags":[],"required":false},{"name":"depth_index","type":"smallint","flags":[],"required":true},{"name":"device_address","type":"jsonb","flags":[],"required":true},{"name":"max_weight_kg","type":"numeric(10,2)","flags":[],"required":false},{"name":"is_enabled","type":"boolean","flags":[],"required":true},{"name":"updated_at","type":"timestamptz","flags":[],"required":true}],"keys":["(map_version_id, external_location_id) [unique]","(map_version_id, physical_slot_ref) [unique]","(map_version_id, location_code) [unique]","CHECK ((catalog_id IS NULL) = (external_location_id IS NULL))"]},
+      {"id":"binding_access_points","domain":"map","desc":"Tách riêng câu hỏi 'Thiết bị nào tiếp cận ô này từ đâu?': 1 ô Shuttle có 2 lối vào (N10/N20); 2 ô sâu D1/D2 Tháp M1 dùng chung 1 trạm Lifter L1.","cols":[{"name":"id","type":"uuid","flags":["PK"],"required":true},{"name":"binding_id","type":"uuid","flags":["FK"],"required":true},{"name":"sub_map_id","type":"uuid","flags":["FK"],"required":false},{"name":"access_node_id","type":"uuid","flags":["FK"],"required":false},{"name":"station_id","type":"uuid","flags":["FK"],"required":false},{"name":"operation","type":"varchar(16)","flags":[],"required":true},{"name":"approach_dir","type":"smallint","flags":[],"required":true},{"name":"device_class","type":"varchar(32)","flags":[],"required":false},{"name":"required_capabilities","type":"text[]","flags":[],"required":true},{"name":"priority","type":"smallint","flags":[],"required":true},{"name":"is_enabled","type":"boolean","flags":[],"required":true}],"keys":[]},
+      {"id":"devices","domain":"device","desc":"Danh mục thiết bị độc lập hãng. Hỗ trợ control_mode (DIRECT | FLEET_MANAGER), connect_type (SERVER | CLIENT), tách transport & driver plugin + capabilities[].","cols":[{"name":"id","type":"uuid","flags":["PK"],"required":true},{"name":"site_id","type":"uuid","flags":["FK"],"required":true},{"name":"area_id","type":"uuid","flags":["FK"],"required":true},{"name":"sn","type":"varchar(64)","flags":["UQ"],"required":true},{"name":"name","type":"varchar(128)","flags":[],"required":true},{"name":"device_class","type":"varchar(32)","flags":[],"required":true},{"name":"control_mode","type":"varchar(24)","flags":[],"required":true},{"name":"connect_type","type":"varchar(16)","flags":[],"required":true},{"name":"vendor","type":"varchar(64)","flags":[],"required":true},{"name":"model","type":"varchar(64)","flags":[],"required":true},{"name":"transport","type":"varchar(32)","flags":[],"required":true},{"name":"driver","type":"varchar(64)","flags":[],"required":true},{"name":"endpoint","type":"varchar(255)","flags":[],"required":false},{"name":"mode","type":"varchar(16)","flags":[],"required":true},{"name":"capabilities","type":"text[]","flags":[],"required":true},{"name":"max_weight_kg","type":"numeric(10,2)","flags":[],"required":false},{"name":"config","type":"jsonb","flags":[],"required":true},{"name":"is_enabled","type":"boolean","flags":[],"required":true},{"name":"created_at","type":"timestamptz","flags":[],"required":true},{"name":"updated_at","type":"timestamptz","flags":[],"required":true}],"keys":[]},
+      {"id":"device_runtime","domain":"device","desc":"Bảng nóng trạng thái real-time. Học Megvii: online_ill_type bắt 4 lỗi mâu thuẫn khi online lại (OFF_NODE | LOAD_MISMATCH | CODE_MISMATCH | LIFTER_FAULT), manual_lock & rescue_mode.","cols":[{"name":"device_id","type":"uuid","flags":["PK","FK"],"required":true},{"name":"online_state","type":"varchar(16)","flags":[],"required":true},{"name":"op_state","type":"varchar(24)","flags":[],"required":true},{"name":"online_ill_type","type":"smallint","flags":[],"required":true},{"name":"manual_lock","type":"boolean","flags":[],"required":true},{"name":"rescue_mode","type":"boolean","flags":[],"required":true},{"name":"current_sub_map_id","type":"uuid","flags":["FK"],"required":false},{"name":"current_node_id","type":"uuid","flags":["FK"],"required":false},{"name":"current_station_id","type":"uuid","flags":["FK"],"required":false},{"name":"x","type":"int","flags":[],"required":false},{"name":"y","type":"int","flags":[],"required":false},{"name":"z","type":"int","flags":[],"required":false},{"name":"heading_deg","type":"smallint","flags":[],"required":false},{"name":"current_step_id","type":"uuid","flags":["FK"],"required":false},{"name":"battery_pct","type":"smallint","flags":[],"required":false},{"name":"has_load","type":"boolean","flags":[],"required":true},{"name":"error_code","type":"varchar(64)","flags":[],"required":false},{"name":"raw_state","type":"jsonb","flags":[],"required":true},{"name":"last_heartbeat_at","type":"timestamptz","flags":[],"required":false},{"name":"updated_at","type":"timestamptz","flags":[],"required":true}],"keys":[]},
+      {"id":"load_unit_runtime","domain":"device","desc":"Theo dõi vị trí vật lý thực tế của kiện hàng (LOCATION | DEVICE | STATION | UNKNOWN) — chìa khóa Startup Recovery & trả holders[] khi đối soát.","cols":[{"name":"site_id","type":"uuid","flags":["PK","FK"],"required":true},{"name":"load_unit_code","type":"varchar(255)","flags":["PK"],"required":true},{"name":"load_unit_type","type":"varchar(32)","flags":[],"required":true},{"name":"holder_type","type":"varchar(24)","flags":[],"required":true},{"name":"physical_slot_ref","type":"varchar(128)","flags":[],"required":false},{"name":"external_location_id","type":"varchar(128)","flags":[],"required":false},{"name":"location_code","type":"varchar(128)","flags":[],"required":false},{"name":"device_id","type":"uuid","flags":["FK"],"required":false},{"name":"station_id","type":"uuid","flags":["FK"],"required":false},{"name":"active_job_id","type":"uuid","flags":["FK"],"required":false},{"name":"attributes","type":"jsonb","flags":[],"required":true},{"name":"updated_at","type":"timestamptz","flags":[],"required":true}],"keys":["(site_id, load_unit_code) [pk]"]},
+      {"id":"execution_jobs","domain":"execution","desc":"Lệnh vận chuyển chuẩn hóa từ Contract v1. Hỗ trợ GOAL_BASED & EXPLICIT_PLAN, lưu external_payload mờ (WCS không đọc, trả nguyên về cho WMS) và environment cô lập SIM/PROD.","cols":[{"name":"id","type":"uuid","flags":["PK"],"required":true},{"name":"site_id","type":"uuid","flags":["FK"],"required":true},{"name":"contract_version","type":"smallint","flags":[],"required":true},{"name":"external_job_id","type":"varchar(128)","flags":[],"required":true},{"name":"external_execution_id","type":"varchar(128)","flags":["UQ"],"required":true},{"name":"execution_attempt","type":"int","flags":[],"required":true},{"name":"environment","type":"varchar(24)","flags":[],"required":true},{"name":"planning_mode","type":"varchar(24)","flags":[],"required":true},{"name":"operation_type","type":"varchar(32)","flags":[],"required":true},{"name":"map_version_id","type":"uuid","flags":["FK"],"required":true},{"name":"last_sequence","type":"bigint","flags":[],"required":true},{"name":"plan_hash","type":"varchar(64)","flags":[],"required":true},{"name":"load_unit_code","type":"varchar(255)","flags":[],"required":true},{"name":"load_unit_type","type":"varchar(32)","flags":[],"required":true},{"name":"load_attributes","type":"jsonb","flags":[],"required":true},{"name":"external_payload","type":"jsonb","flags":[],"required":true},{"name":"from_location_ref","type":"varchar(128)","flags":[],"required":true},{"name":"to_location_ref","type":"varchar(128)","flags":[],"required":true},{"name":"workflow_code","type":"varchar(64)","flags":[],"required":true},{"name":"workflow_version","type":"varchar(16)","flags":[],"required":true},{"name":"priority","type":"int","flags":[],"required":true},{"name":"status","type":"varchar(28)","flags":[],"required":true},{"name":"resume_state","type":"varchar(28)","flags":[],"required":false},{"name":"error_code","type":"varchar(64)","flags":[],"required":false},{"name":"error_message","type":"text","flags":[],"required":false},{"name":"created_at","type":"timestamptz","flags":[],"required":true},{"name":"updated_at","type":"timestamptz","flags":[],"required":true},{"name":"finished_at","type":"timestamptz","flags":[],"required":false}],"keys":["(site_id, external_job_id, execution_attempt) [unique]"]},
+      {"id":"execution_movements","domain":"execution","desc":"Chặng di chuyển cấp nghiệp vụ trong 1 job (tương ứng movement_id gửi về WMS: movement.picked & movement.placed). 1 movement có thể phân rã thành nhiều step thiết bị.","cols":[{"name":"id","type":"uuid","flags":["PK"],"required":true},{"name":"job_id","type":"uuid","flags":["FK"],"required":true},{"name":"external_movement_id","type":"varchar(128)","flags":[],"required":true},{"name":"movement_no","type":"int","flags":[],"required":true},{"name":"movement_type","type":"varchar(32)","flags":[],"required":true},{"name":"load_unit_code","type":"varchar(255)","flags":[],"required":true},{"name":"from_binding_id","type":"uuid","flags":["FK"],"required":true},{"name":"to_binding_id","type":"uuid","flags":["FK"],"required":true},{"name":"status","type":"varchar(24)","flags":[],"required":true},{"name":"picked_at","type":"timestamptz","flags":[],"required":false},{"name":"placed_at","type":"timestamptz","flags":[],"required":false}],"keys":["(job_id, external_movement_id) [unique]","(job_id, movement_no) [unique]","(job_id, id) [unique]"]},
+      {"id":"steps","domain":"execution","desc":"Bước thực thi trung tính độc lập loại máy (MOVE | PICK | PLACE | TRANSFER | HANDOVER | WAIT_SIGNAL | TRIGGER_IO | CHARGE | PARK) + required_capabilities[] cho Scheduler.","cols":[{"name":"id","type":"uuid","flags":["PK"],"required":true},{"name":"job_id","type":"uuid","flags":["FK"],"required":true},{"name":"movement_id","type":"uuid","flags":["FK"],"required":true},{"name":"step_no","type":"int","flags":[],"required":true},{"name":"action_type","type":"varchar(32)","flags":[],"required":true},{"name":"required_capabilities","type":"text[]","flags":[],"required":true},{"name":"assigned_device_id","type":"uuid","flags":["FK"],"required":false},{"name":"from_binding_id","type":"uuid","flags":["FK"],"required":false},{"name":"to_binding_id","type":"uuid","flags":["FK"],"required":false},{"name":"params","type":"jsonb","flags":[],"required":true},{"name":"status","type":"varchar(24)","flags":[],"required":true},{"name":"retry_count","type":"int","flags":[],"required":true},{"name":"started_at","type":"timestamptz","flags":[],"required":false},{"name":"finished_at","type":"timestamptz","flags":[],"required":false}],"keys":["(job_id, step_no) [unique]"]},
+      {"id":"step_dependencies","domain":"execution","desc":"Đồ thị phụ thuộc DAG giữa các bước trung tính (dep_type: FINISH khi bước trước xong | EVENT khi nhận tín hiệu thang máy bằng tầng/cửa an toàn).","cols":[{"name":"id","type":"uuid","flags":["PK"],"required":true},{"name":"step_id","type":"uuid","flags":["FK"],"required":true},{"name":"depends_on_step_id","type":"uuid","flags":["FK"],"required":true},{"name":"dep_type","type":"varchar(16)","flags":[],"required":true},{"name":"event_type","type":"varchar(64)","flags":[],"required":false},{"name":"event_condition","type":"jsonb","flags":[],"required":false},{"name":"is_satisfied","type":"boolean","flags":[],"required":true}],"keys":["(step_id, depends_on_step_id) [unique]"]},
+      {"id":"commands","domain":"execution","desc":"Lệnh nguyên tử xuống DeviceAdapter. Học Megvii: device_seq (chống đảo thứ tự gói theo thiết bị), is_unloop (lệnh giải deadlock), tách send_status & execution_status.","cols":[{"name":"id","type":"uuid","flags":["PK"],"required":true},{"name":"step_id","type":"uuid","flags":["FK"],"required":true},{"name":"device_id","type":"uuid","flags":["FK"],"required":true},{"name":"idempotency_key","type":"varchar(128)","flags":["UQ"],"required":true},{"name":"device_seq","type":"bigint","flags":[],"required":true},{"name":"command_no","type":"int","flags":[],"required":true},{"name":"attempt_no","type":"int","flags":[],"required":true},{"name":"fencing_token","type":"bigint","flags":[],"required":true},{"name":"is_unloop","type":"boolean","flags":[],"required":true},{"name":"cmd_type","type":"varchar(48)","flags":[],"required":true},{"name":"payload","type":"jsonb","flags":[],"required":true},{"name":"send_status","type":"varchar(24)","flags":[],"required":true},{"name":"execution_status","type":"varchar(24)","flags":[],"required":true},{"name":"ack_payload","type":"jsonb","flags":[],"required":false},{"name":"result_payload","type":"jsonb","flags":[],"required":false},{"name":"sent_at","type":"timestamptz","flags":[],"required":false},{"name":"completed_at","type":"timestamptz","flags":[],"required":false},{"name":"timeout_at","type":"timestamptz","flags":[],"required":false}],"keys":["(step_id, command_no) [unique]"]},
+      {"id":"station_flows","domain":"traffic","desc":"Bắt tay 2 chiều giữa thiết bị gửi & nhận tại trạm trung chuyển (Shuttle ↔ Thang máy ↔ Băng tải ↔ AMR). Học trực tiếp từ tes.t_station_flow của Megvii.","cols":[{"name":"id","type":"uuid","flags":["PK"],"required":true},{"name":"job_id","type":"uuid","flags":["FK"],"required":true},{"name":"station_id","type":"uuid","flags":["FK"],"required":true},{"name":"send_step_id","type":"uuid","flags":["FK"],"required":true},{"name":"recv_step_id","type":"uuid","flags":["FK"],"required":true},{"name":"load_unit_code","type":"varchar(255)","flags":[],"required":true},{"name":"carry_mode","type":"varchar(24)","flags":[],"required":true},{"name":"send_status","type":"varchar(24)","flags":[],"required":true},{"name":"recv_status","type":"varchar(24)","flags":[],"required":true},{"name":"send_finished_at","type":"timestamptz","flags":[],"required":false},{"name":"recv_finished_at","type":"timestamptz","flags":[],"required":false},{"name":"state","type":"varchar(24)","flags":[],"required":true},{"name":"updated_at","type":"timestamptz","flags":[],"required":true}],"keys":["(send_step_id, recv_step_id) [unique]"]},
+      {"id":"resource_leases","domain":"traffic","desc":"Khóa tài nguyên thống nhất chống va chạm & tranh chấp (DEVICE | LOCATION | NODE | EDGE | STATION | ZONE) kèm fencing_token chống lệnh cũ (stale command).","cols":[{"name":"id","type":"uuid","flags":["PK"],"required":true},{"name":"site_id","type":"uuid","flags":["FK"],"required":true},{"name":"resource_type","type":"varchar(24)","flags":[],"required":true},{"name":"resource_key","type":"varchar(128)","flags":[],"required":true},{"name":"holder_device_id","type":"uuid","flags":["FK"],"required":true},{"name":"step_id","type":"uuid","flags":["FK"],"required":true},{"name":"fencing_token","type":"bigint","flags":[],"required":true},{"name":"expires_at","type":"timestamptz","flags":[],"required":true},{"name":"created_at","type":"timestamptz","flags":[],"required":true}],"keys":["(site_id, resource_type, resource_key) [unique]"]},
+      {"id":"wcs_inbox","domain":"integration","desc":"Tiếp nhận idempotent từ Kafka (chống trùng event_id + payload_hash + aggregate_version). Kế thừa thiết kế lease_owner & next_attempt_at của Banana.","cols":[{"name":"id","type":"uuid","flags":["PK"],"required":true},{"name":"event_id","type":"varchar(128)","flags":["UQ"],"required":true},{"name":"event_type","type":"varchar(64)","flags":[],"required":true},{"name":"contract_version","type":"smallint","flags":[],"required":true},{"name":"aggregate_id","type":"varchar(128)","flags":[],"required":true},{"name":"aggregate_version","type":"bigint","flags":[],"required":true},{"name":"payload_hash","type":"varchar(64)","flags":[],"required":true},{"name":"payload","type":"jsonb","flags":[],"required":true},{"name":"status","type":"varchar(24)","flags":[],"required":true},{"name":"retry_count","type":"int","flags":[],"required":true},{"name":"next_attempt_at","type":"timestamptz","flags":[],"required":true},{"name":"lease_owner","type":"varchar(64)","flags":[],"required":false},{"name":"lease_expires_at","type":"timestamptz","flags":[],"required":false},{"name":"received_at","type":"timestamptz","flags":[],"required":true}],"keys":[]},
+      {"id":"wcs_outbox","domain":"integration","desc":"Transactional Outbox phát sự kiện ra Kafka có sequence tăng dần theo execution_id. Lưu lịch sử theo retention_until phục vụ API lấy bù sự kiện khi rớt mạng.","cols":[{"name":"id","type":"uuid","flags":["PK"],"required":true},{"name":"event_id","type":"varchar(128)","flags":["UQ"],"required":true},{"name":"event_type","type":"varchar(64)","flags":[],"required":true},{"name":"execution_id","type":"varchar(128)","flags":[],"required":true},{"name":"sequence","type":"bigint","flags":[],"required":true},{"name":"partition_key","type":"varchar(128)","flags":[],"required":true},{"name":"payload","type":"jsonb","flags":[],"required":true},{"name":"status","type":"varchar(24)","flags":[],"required":true},{"name":"retry_count","type":"int","flags":[],"required":true},{"name":"next_attempt_at","type":"timestamptz","flags":[],"required":true},{"name":"lease_owner","type":"varchar(64)","flags":[],"required":false},{"name":"lease_expires_at","type":"timestamptz","flags":[],"required":false},{"name":"created_at","type":"timestamptz","flags":[],"required":true},{"name":"published_at","type":"timestamptz","flags":[],"required":false},{"name":"retention_until","type":"timestamptz","flags":[],"required":true}],"keys":["(execution_id, sequence) [unique]"]},
+      {"id":"wcs_dlq","domain":"integration","desc":"Cách ly bản tin lỗi vĩnh viễn (trùng ID khác nội dung, hỏng JSON). Lưu vết resolution_action (REPLAYED | SNAPSHOT_RECONCILED | MANUAL_IGNORE) & người duyệt.","cols":[{"name":"id","type":"uuid","flags":["PK"],"required":true},{"name":"inbox_id","type":"uuid","flags":["UQ","FK"],"required":true},{"name":"error_message","type":"text","flags":[],"required":true},{"name":"status","type":"varchar(24)","flags":[],"required":true},{"name":"resolution_action","type":"varchar(32)","flags":[],"required":false},{"name":"resolution_note","type":"text","flags":[],"required":false},{"name":"resolved_by","type":"varchar(128)","flags":[],"required":false},{"name":"failed_at","type":"timestamptz","flags":[],"required":true},{"name":"resolved_at","type":"timestamptz","flags":[],"required":false}],"keys":[]},
+      {"id":"device_events","domain":"history","desc":"Dữ liệu quan sát theo thời gian. Nhiều sự kiện có thể có cùng thời điểm.","cols":[{"name":"event_id","type":"uuid","flags":["PK"],"required":true},{"name":"occurred_at","type":"timestamptz","flags":["PK"],"required":true},{"name":"device_id","type":"uuid","flags":["FK"],"required":true},{"name":"event_type","type":"varchar(48)","flags":[],"required":true},{"name":"sub_map_id","type":"uuid","flags":[],"required":false},{"name":"node_code","type":"varchar(64)","flags":[],"required":false},{"name":"x","type":"int","flags":[],"required":false},{"name":"y","type":"int","flags":[],"required":false},{"name":"z","type":"int","flags":[],"required":false},{"name":"payload","type":"jsonb","flags":[],"required":false}],"keys":["(occurred_at, event_id) [pk]"]},
+      {"id":"abnormals","domain":"history","desc":"Quản lý sự cố nâng cấp từ Megvii tes.abnormal: phân biệt DEVICE/SYSTEM, gom số lần lặp (count) chống spam, và solve_type (MANUAL | HEARTBEAT_RECOVERED | OFFLINE | RETRY_OK).","cols":[{"name":"id","type":"uuid","flags":["PK"],"required":true},{"name":"site_id","type":"uuid","flags":["FK"],"required":true},{"name":"device_id","type":"uuid","flags":["FK"],"required":false},{"name":"job_id","type":"uuid","flags":["FK"],"required":false},{"name":"abnormal_type","type":"varchar(16)","flags":[],"required":true},{"name":"severity","type":"varchar(16)","flags":[],"required":true},{"name":"code","type":"varchar(64)","flags":[],"required":true},{"name":"message","type":"text","flags":[],"required":true},{"name":"count","type":"int","flags":[],"required":true},{"name":"status","type":"varchar(16)","flags":[],"required":true},{"name":"solve_type","type":"varchar(24)","flags":[],"required":false},{"name":"operator","type":"varchar(128)","flags":[],"required":false},{"name":"created_at","type":"timestamptz","flags":[],"required":true},{"name":"resolved_at","type":"timestamptz","flags":[],"required":false}],"keys":[]},
+      {"id":"job_transitions","domain":"execution","desc":"M1 · Nhật ký thay đổi trạng thái. Revision tăng trong từng job, độc lập với sequence của outbox.","cols":[{"name":"id","type":"uuid","flags":["PK"],"required":true},{"name":"job_id","type":"uuid","flags":["FK"],"required":true},{"name":"revision","type":"bigint","flags":[],"required":true},{"name":"from_state","type":"varchar(40)","flags":[],"required":false},{"name":"to_state","type":"varchar(40)","flags":[],"required":true},{"name":"reason_code","type":"varchar(64)","flags":[],"required":true},{"name":"actor_ref","type":"varchar(128)","flags":[],"required":true},{"name":"recorded_at","type":"timestamptz","flags":[],"required":true}],"keys":["(job_id, revision) [unique]"]},
+      {"id":"step_waits","domain":"execution","desc":"M1 · Giữ thời điểm bắt đầu cho cùng nguyên nhân. Mỗi bước có tối đa một lý do chờ chính đang mở.","cols":[{"name":"id","type":"uuid","flags":["PK"],"required":true},{"name":"step_id","type":"uuid","flags":["FK"],"required":true},{"name":"reason_code","type":"varchar(64)","flags":[],"required":true},{"name":"resource_key","type":"varchar(128)","flags":[],"required":false},{"name":"since","type":"timestamptz","flags":[],"required":true},{"name":"cleared_at","type":"timestamptz","flags":[],"required":false}],"keys":[]},
+      {"id":"command_receipts","domain":"execution","desc":"M1 · Chống lặp phản hồi theo command và receipt_key. ACK chỉ xác nhận tiếp nhận lệnh.","cols":[{"name":"id","type":"uuid","flags":["PK"],"required":true},{"name":"command_id","type":"uuid","flags":["FK"],"required":true},{"name":"receipt_key","type":"varchar(160)","flags":[],"required":true},{"name":"event_type","type":"varchar(48)","flags":[],"required":true},{"name":"evidence","type":"jsonb","flags":[],"required":true},{"name":"observed_at","type":"timestamptz","flags":[],"required":false},{"name":"recorded_at","type":"timestamptz","flags":[],"required":true}],"keys":["(command_id, receipt_key) [unique]"]},
+      {"id":"handover_events","domain":"traffic","desc":"M1 · Hai bên gửi và nhận ghi riêng giờ đến và hoàn tất. Thiếu một bên thì giữ trạm.","cols":[{"name":"id","type":"uuid","flags":["PK"],"required":true},{"name":"flow_id","type":"uuid","flags":["FK"],"required":true},{"name":"side","type":"varchar(12)","flags":[],"required":true},{"name":"milestone","type":"varchar(16)","flags":[],"required":true},{"name":"receipt_id","type":"uuid","flags":["FK"],"required":false},{"name":"evidence","type":"jsonb","flags":[],"required":true},{"name":"observed_at","type":"timestamptz","flags":[],"required":true}],"keys":["(flow_id, side, milestone) [unique]"]},
+      {"id":"reconciliation_cases","domain":"history","desc":"M1 · Một hồ sơ đang mở cho mỗi job. Ghi bằng chứng, người xử lý và kết luận trước khi phục hồi.","cols":[{"name":"id","type":"uuid","flags":["PK"],"required":true},{"name":"job_id","type":"uuid","flags":["FK"],"required":true},{"name":"reason_code","type":"varchar(64)","flags":[],"required":true},{"name":"evidence","type":"jsonb","flags":[],"required":true},{"name":"opened_at","type":"timestamptz","flags":[],"required":true},{"name":"resolved_at","type":"timestamptz","flags":[],"required":false},{"name":"resolved_by","type":"varchar(128)","flags":[],"required":false},{"name":"resolution","type":"text","flags":[],"required":false}],"keys":[]},
+      {"id":"route_plans","domain":"traffic","desc":"Shuttle · Tuyến dự kiến theo máy và phiên bản bản đồ. Quyền sử dụng từng đoạn do resource_leases cấp.","cols":[{"name":"id","type":"uuid","flags":["PK"],"required":true},{"name":"step_id","type":"uuid","flags":["FK"],"required":true},{"name":"device_id","type":"uuid","flags":["FK"],"required":true},{"name":"map_version_id","type":"uuid","flags":["FK"],"required":true},{"name":"revision","type":"int","flags":[],"required":true},{"name":"path","type":"jsonb","flags":[],"required":true},{"name":"planned_at","type":"timestamptz","flags":[],"required":true},{"name":"retired_at","type":"timestamptz","flags":[],"required":false}],"keys":["(step_id, revision) [unique]"]},
+      {"id":"traffic_blockers","domain":"traffic","desc":"Shuttle · Lưu quan hệ chờ giữa tuyến và bước đang giữ tài nguyên. Kiểm tra lại token trước khi xử lý vòng chờ.","cols":[{"name":"id","type":"uuid","flags":["PK"],"required":true},{"name":"waiting_plan_id","type":"uuid","flags":["FK"],"required":true},{"name":"holder_step_id","type":"uuid","flags":["FK"],"required":true},{"name":"resource_type","type":"varchar(24)","flags":[],"required":true},{"name":"resource_key","type":"varchar(128)","flags":[],"required":true},{"name":"holder_token","type":"bigint","flags":[],"required":true},{"name":"since","type":"timestamptz","flags":[],"required":true},{"name":"cleared_at","type":"timestamptz","flags":[],"required":false}],"keys":[]},
+      {"id":"simulation_runs","domain":"history","desc":"SIM · Lưu kịch bản, seed và chỉ số theo phiên bản planner. Dùng riêng trong môi trường thử.","cols":[{"name":"id","type":"uuid","flags":["PK"],"required":true},{"name":"map_version_id","type":"uuid","flags":["FK"],"required":true},{"name":"seed","type":"bigint","flags":[],"required":true},{"name":"planner_version","type":"varchar(64)","flags":[],"required":true},{"name":"scenario","type":"jsonb","flags":[],"required":true},{"name":"started_at","type":"timestamptz","flags":[],"required":true},{"name":"ended_at","type":"timestamptz","flags":[],"required":false},{"name":"metrics","type":"jsonb","flags":[],"required":false}],"keys":[]}
+    ], edges: [
+      {"to":"sites","label":"site_id → id","from":"operational_areas"},
+      {"to":"sites","label":"site_id → id","from":"map_versions"},
+      {"to":"sites","label":"site_id → id","from":"sub_maps"},
+      {"to":"operational_areas","label":"area_id → id","from":"sub_maps"},
+      {"to":"map_versions","label":"map_version_id → id","from":"sub_maps"},
+      {"to":"sub_maps","label":"sub_map_id → id","from":"nodes"},
+      {"to":"sub_maps","label":"sub_map_id → id","from":"edges"},
+      {"to":"nodes","label":"from_node_id → id","from":"edges"},
+      {"to":"nodes","label":"to_node_id → id","from":"edges"},
+      {"to":"sites","label":"site_id → id","from":"stations"},
+      {"to":"operational_areas","label":"area_id → id","from":"stations"},
+      {"to":"map_versions","label":"map_version_id → id","from":"stations"},
+      {"to":"sub_maps","label":"sub_map_id → id","from":"stations"},
+      {"to":"nodes","label":"node_id → id","from":"stations"},
+      {"to":"map_versions","label":"map_version_id → id","from":"topology_links"},
+      {"to":"stations","label":"from_station_id → id","from":"topology_links"},
+      {"to":"stations","label":"to_station_id → id","from":"topology_links"},
+      {"to":"map_versions","label":"map_version_id → id","from":"traffic_zones"},
+      {"to":"sub_maps","label":"sub_map_id → id","from":"traffic_zones"},
+      {"to":"sites","label":"site_id → id","from":"location_catalog"},
+      {"to":"sites","label":"site_id → id","from":"location_bindings"},
+      {"to":"map_versions","label":"map_version_id → id","from":"location_bindings"},
+      {"to":"location_catalog","label":"site_id, catalog_id, external_location_id → site_id, id, external_location_id","from":"location_bindings"},
+      {"to":"operational_areas","label":"area_id → id","from":"location_bindings"},
+      {"to":"location_bindings","label":"binding_id → id","from":"binding_access_points"},
+      {"to":"sub_maps","label":"sub_map_id → id","from":"binding_access_points"},
+      {"to":"nodes","label":"access_node_id → id","from":"binding_access_points"},
+      {"to":"stations","label":"station_id → id","from":"binding_access_points"},
+      {"to":"sites","label":"site_id → id","from":"devices"},
+      {"to":"operational_areas","label":"area_id → id","from":"devices"},
+      {"to":"devices","label":"device_id → id","from":"device_runtime"},
+      {"to":"sub_maps","label":"current_sub_map_id → id","from":"device_runtime"},
+      {"to":"nodes","label":"current_node_id → id","from":"device_runtime"},
+      {"to":"stations","label":"current_station_id → id","from":"device_runtime"},
+      {"to":"steps","label":"current_step_id → id","from":"device_runtime"},
+      {"to":"sites","label":"site_id → id","from":"load_unit_runtime"},
+      {"to":"devices","label":"device_id → id","from":"load_unit_runtime"},
+      {"to":"stations","label":"station_id → id","from":"load_unit_runtime"},
+      {"to":"execution_jobs","label":"active_job_id → id","from":"load_unit_runtime"},
+      {"to":"sites","label":"site_id → id","from":"execution_jobs"},
+      {"to":"map_versions","label":"map_version_id → id","from":"execution_jobs"},
+      {"to":"execution_jobs","label":"job_id → id","from":"execution_movements"},
+      {"to":"location_bindings","label":"from_binding_id → id","from":"execution_movements"},
+      {"to":"location_bindings","label":"to_binding_id → id","from":"execution_movements"},
+      {"to":"execution_jobs","label":"job_id → id","from":"steps"},
+      {"to":"devices","label":"assigned_device_id → id","from":"steps"},
+      {"to":"location_bindings","label":"from_binding_id → id","from":"steps"},
+      {"to":"location_bindings","label":"to_binding_id → id","from":"steps"},
+      {"to":"steps","label":"step_id → id","from":"step_dependencies"},
+      {"to":"steps","label":"depends_on_step_id → id","from":"step_dependencies"},
+      {"to":"steps","label":"step_id → id","from":"commands"},
+      {"to":"devices","label":"device_id → id","from":"commands"},
+      {"to":"execution_jobs","label":"job_id → id","from":"station_flows"},
+      {"to":"stations","label":"station_id → id","from":"station_flows"},
+      {"to":"steps","label":"send_step_id → id","from":"station_flows"},
+      {"to":"steps","label":"recv_step_id → id","from":"station_flows"},
+      {"to":"sites","label":"site_id → id","from":"resource_leases"},
+      {"to":"devices","label":"holder_device_id → id","from":"resource_leases"},
+      {"to":"steps","label":"step_id → id","from":"resource_leases"},
+      {"to":"wcs_inbox","label":"inbox_id → id","from":"wcs_dlq"},
+      {"to":"devices","label":"device_id → id","from":"device_events"},
+      {"to":"sites","label":"site_id → id","from":"abnormals"},
+      {"to":"devices","label":"device_id → id","from":"abnormals"},
+      {"to":"execution_jobs","label":"job_id → id","from":"abnormals"},
+      {"to":"execution_jobs","label":"job_id → id","from":"job_transitions"},
+      {"to":"steps","label":"step_id → id","from":"step_waits"},
+      {"to":"commands","label":"command_id → id","from":"command_receipts"},
+      {"to":"station_flows","label":"flow_id → id","from":"handover_events"},
+      {"to":"command_receipts","label":"receipt_id → id","from":"handover_events"},
+      {"to":"execution_jobs","label":"job_id → id","from":"reconciliation_cases"},
+      {"to":"steps","label":"step_id → id","from":"route_plans"},
+      {"to":"devices","label":"device_id → id","from":"route_plans"},
+      {"to":"map_versions","label":"map_version_id → id","from":"route_plans"},
+      {"to":"route_plans","label":"waiting_plan_id → id","from":"traffic_blockers"},
+      {"to":"steps","label":"holder_step_id → id","from":"traffic_blockers"},
+      {"to":"map_versions","label":"map_version_id → id","from":"simulation_runs"},
+      {"to":"execution_movements","label":"job_id, movement_id → job_id, id","from":"steps"}
+    ]};
+    // PostgreSQL introspection after 000001 and 000002 only.
+    const physical = {tables: [
+      {"id":"alarms","domain":"history","cols":[{"name":"id","type":"uuid","required":true,"flags":["PK"]},{"name":"warehouse_id","type":"uuid","required":true,"flags":["FK"]},{"name":"device_id","type":"uuid","required":false,"flags":["FK"]},{"name":"job_id","type":"uuid","required":false,"flags":["FK"]},{"name":"severity","type":"character varying(16)","required":true,"flags":[]},{"name":"code","type":"character varying(64)","required":true,"flags":[]},{"name":"message","type":"text","required":true,"flags":[]},{"name":"status","type":"character varying(16)","required":true,"flags":[]},{"name":"created_at","type":"timestamp with time zone","required":true,"flags":[]},{"name":"ack_by","type":"character varying(128)","required":false,"flags":[]},{"name":"ack_at","type":"timestamp with time zone","required":false,"flags":[]},{"name":"resolved_at","type":"timestamp with time zone","required":false,"flags":[]}],"desc":"PostgreSQL · wcs.alarms · migration 000001 và 000002","keys":["CREATE UNIQUE INDEX alarms_pkey ON wcs.alarms USING btree (id)","CREATE INDEX idx_alarms_open ON wcs.alarms USING btree (warehouse_id, status, created_at DESC)"]},
+      {"id":"commands","domain":"execution","cols":[{"name":"id","type":"uuid","required":true,"flags":["PK"]},{"name":"step_id","type":"uuid","required":true,"flags":["FK","UQ"]},{"name":"device_id","type":"uuid","required":true,"flags":["FK"]},{"name":"idempotency_key","type":"character varying(128)","required":true,"flags":["UQ"]},{"name":"command_no","type":"integer","required":true,"flags":["UQ"]},{"name":"attempt_no","type":"integer","required":true,"flags":[]},{"name":"fencing_token","type":"bigint","required":true,"flags":[]},{"name":"cmd_type","type":"character varying(48)","required":true,"flags":[]},{"name":"payload","type":"jsonb","required":true,"flags":[]},{"name":"send_status","type":"character varying(24)","required":true,"flags":[]},{"name":"execution_status","type":"character varying(24)","required":true,"flags":[]},{"name":"ack_payload","type":"jsonb","required":false,"flags":[]},{"name":"result_payload","type":"jsonb","required":false,"flags":[]},{"name":"sent_at","type":"timestamp with time zone","required":false,"flags":[]},{"name":"completed_at","type":"timestamp with time zone","required":false,"flags":[]},{"name":"timeout_at","type":"timestamp with time zone","required":false,"flags":[]}],"desc":"PostgreSQL · wcs.commands · migration 000001 và 000002","keys":["CREATE UNIQUE INDEX commands_idempotency_key_key ON wcs.commands USING btree (idempotency_key)","CREATE UNIQUE INDEX commands_pkey ON wcs.commands USING btree (id)","CREATE UNIQUE INDEX commands_step_id_command_no_key ON wcs.commands USING btree (step_id, command_no)","CREATE INDEX idx_commands_inflight ON wcs.commands USING btree (send_status, execution_status)"]},
+      {"id":"device_events","domain":"history","cols":[{"name":"occurred_at","type":"timestamp with time zone","required":true,"flags":[]},{"name":"device_id","type":"uuid","required":true,"flags":["FK"]},{"name":"event_type","type":"character varying(48)","required":true,"flags":[]},{"name":"sub_map_id","type":"uuid","required":false,"flags":[]},{"name":"node_code","type":"character varying(64)","required":false,"flags":[]},{"name":"x","type":"integer","required":false,"flags":[]},{"name":"y","type":"integer","required":false,"flags":[]},{"name":"z","type":"integer","required":false,"flags":[]},{"name":"payload","type":"jsonb","required":false,"flags":[]}],"desc":"PostgreSQL · wcs.device_events · migration 000001 và 000002","keys":["CREATE INDEX idx_device_events_device_time ON wcs.device_events USING btree (device_id, occurred_at DESC)"]},
+      {"id":"device_runtime","domain":"device","cols":[{"name":"device_id","type":"uuid","required":true,"flags":["FK","PK"]},{"name":"online_state","type":"character varying(16)","required":true,"flags":[]},{"name":"op_state","type":"character varying(24)","required":true,"flags":[]},{"name":"current_sub_map_id","type":"uuid","required":false,"flags":["FK"]},{"name":"current_node_id","type":"uuid","required":false,"flags":["FK"]},{"name":"current_station_id","type":"uuid","required":false,"flags":["FK"]},{"name":"x","type":"integer","required":false,"flags":[]},{"name":"y","type":"integer","required":false,"flags":[]},{"name":"z","type":"integer","required":false,"flags":[]},{"name":"heading_deg","type":"smallint","required":false,"flags":[]},{"name":"current_step_id","type":"uuid","required":false,"flags":["FK"]},{"name":"battery_pct","type":"smallint","required":false,"flags":[]},{"name":"has_load","type":"boolean","required":true,"flags":[]},{"name":"error_code","type":"character varying(64)","required":false,"flags":[]},{"name":"raw_state","type":"jsonb","required":true,"flags":[]},{"name":"last_heartbeat_at","type":"timestamp with time zone","required":false,"flags":[]},{"name":"updated_at","type":"timestamp with time zone","required":true,"flags":[]}],"desc":"PostgreSQL · wcs.device_runtime · migration 000001 và 000002","keys":["CREATE UNIQUE INDEX device_runtime_pkey ON wcs.device_runtime USING btree (device_id)"]},
+      {"id":"devices","domain":"device","cols":[{"name":"id","type":"uuid","required":true,"flags":["PK"]},{"name":"warehouse_id","type":"uuid","required":true,"flags":["FK"]},{"name":"area_id","type":"uuid","required":true,"flags":["FK"]},{"name":"sn","type":"character varying(64)","required":true,"flags":["UQ"]},{"name":"name","type":"character varying(128)","required":true,"flags":[]},{"name":"device_class","type":"character varying(32)","required":true,"flags":[]},{"name":"vendor","type":"character varying(64)","required":true,"flags":[]},{"name":"model","type":"character varying(64)","required":true,"flags":[]},{"name":"transport","type":"character varying(32)","required":true,"flags":[]},{"name":"driver","type":"character varying(64)","required":true,"flags":[]},{"name":"endpoint","type":"character varying(255)","required":false,"flags":[]},{"name":"mode","type":"character varying(16)","required":true,"flags":[]},{"name":"capabilities","type":"text[]","required":true,"flags":[]},{"name":"max_weight_kg","type":"numeric(10,2)","required":false,"flags":[]},{"name":"config","type":"jsonb","required":true,"flags":[]},{"name":"is_enabled","type":"boolean","required":true,"flags":[]},{"name":"created_at","type":"timestamp with time zone","required":true,"flags":[]},{"name":"updated_at","type":"timestamp with time zone","required":true,"flags":[]}],"desc":"PostgreSQL · wcs.devices · migration 000001 và 000002","keys":["CREATE UNIQUE INDEX devices_pkey ON wcs.devices USING btree (id)","CREATE UNIQUE INDEX devices_sn_key ON wcs.devices USING btree (sn)","CREATE INDEX idx_devices_capabilities ON wcs.devices USING gin (capabilities)"]},
+      {"id":"edges","domain":"map","cols":[{"name":"id","type":"uuid","required":true,"flags":["PK"]},{"name":"sub_map_id","type":"uuid","required":true,"flags":["FK","UQ"]},{"name":"from_node_id","type":"uuid","required":true,"flags":["FK","UQ"]},{"name":"to_node_id","type":"uuid","required":true,"flags":["FK","UQ"]},{"name":"edge_type","type":"character varying(16)","required":true,"flags":[]},{"name":"distance_mm","type":"integer","required":true,"flags":[]},{"name":"cost_weight","type":"integer","required":true,"flags":[]},{"name":"max_velocity_mms","type":"integer","required":false,"flags":[]},{"name":"limit_weight_kg","type":"numeric(10,2)","required":false,"flags":[]},{"name":"required_capabilities","type":"text[]","required":true,"flags":[]},{"name":"control_points","type":"jsonb","required":false,"flags":[]},{"name":"attributes","type":"jsonb","required":true,"flags":[]},{"name":"is_enabled","type":"boolean","required":true,"flags":[]}],"desc":"PostgreSQL · wcs.edges · migration 000001 và 000002","keys":["CREATE UNIQUE INDEX edges_pkey ON wcs.edges USING btree (id)","CREATE UNIQUE INDEX edges_sub_map_id_from_node_id_to_node_id_key ON wcs.edges USING btree (sub_map_id, from_node_id, to_node_id)"]},
+      {"id":"execution_jobs","domain":"execution","cols":[{"name":"id","type":"uuid","required":true,"flags":["PK"]},{"name":"warehouse_id","type":"uuid","required":true,"flags":["FK","UQ"]},{"name":"external_job_id","type":"character varying(128)","required":true,"flags":["UQ"]},{"name":"external_execution_id","type":"character varying(128)","required":true,"flags":["UQ"]},{"name":"execution_attempt","type":"integer","required":true,"flags":["UQ"]},{"name":"planning_mode","type":"character varying(24)","required":true,"flags":[]},{"name":"mode","type":"character varying(16)","required":true,"flags":[]},{"name":"map_version_id","type":"uuid","required":true,"flags":["FK"]},{"name":"last_sequence","type":"bigint","required":true,"flags":[]},{"name":"plan_hash","type":"character varying(64)","required":true,"flags":[]},{"name":"job_type","type":"character varying(32)","required":true,"flags":[]},{"name":"load_unit_code","type":"character varying(255)","required":true,"flags":[]},{"name":"load_unit_type","type":"character varying(32)","required":true,"flags":[]},{"name":"load_attributes","type":"jsonb","required":true,"flags":[]},{"name":"from_location_ref","type":"character varying(128)","required":true,"flags":[]},{"name":"to_location_ref","type":"character varying(128)","required":true,"flags":[]},{"name":"workflow_code","type":"character varying(64)","required":true,"flags":[]},{"name":"workflow_version","type":"character varying(16)","required":true,"flags":[]},{"name":"priority","type":"integer","required":true,"flags":[]},{"name":"status","type":"character varying(28)","required":true,"flags":[]},{"name":"error_code","type":"character varying(64)","required":false,"flags":[]},{"name":"error_message","type":"text","required":false,"flags":[]},{"name":"created_at","type":"timestamp with time zone","required":true,"flags":[]},{"name":"updated_at","type":"timestamp with time zone","required":true,"flags":[]},{"name":"finished_at","type":"timestamp with time zone","required":false,"flags":[]},{"name":"request_hash","type":"character varying(64)","required":false,"flags":[]}],"desc":"PostgreSQL · wcs.execution_jobs · migration 000001 và 000002","keys":["CREATE UNIQUE INDEX execution_jobs_external_execution_id_key ON wcs.execution_jobs USING btree (external_execution_id)","CREATE UNIQUE INDEX execution_jobs_pkey ON wcs.execution_jobs USING btree (id)","CREATE UNIQUE INDEX execution_jobs_warehouse_id_external_job_id_execution_attem_key ON wcs.execution_jobs USING btree (warehouse_id, external_job_id, execution_attempt)","CREATE INDEX idx_execution_jobs_status ON wcs.execution_jobs USING btree (warehouse_id, status, priority DESC, created_at)","CREATE UNIQUE INDEX one_active_attempt ON wcs.execution_jobs USING btree (warehouse_id, external_job_id) WHERE ((status)::text = ANY ((ARRAY['PENDING'::character varying, 'RUNNING'::character varying, 'PAUSED'::character varying, 'CANCELLING'::character varying, 'RECOVERING'::character varying, 'RECONCILIATION_REQUIRED'::character varying])::text[]))"]},
+      {"id":"execution_movements","domain":"execution","cols":[{"name":"id","type":"uuid","required":true,"flags":["PK","UQ"]},{"name":"job_id","type":"uuid","required":true,"flags":["FK","UQ"]},{"name":"external_movement_id","type":"character varying(128)","required":true,"flags":["UQ"]},{"name":"movement_no","type":"integer","required":true,"flags":["UQ"]},{"name":"movement_type","type":"character varying(32)","required":true,"flags":[]},{"name":"load_unit_code","type":"character varying(255)","required":true,"flags":[]},{"name":"from_binding_id","type":"uuid","required":true,"flags":["FK"]},{"name":"to_binding_id","type":"uuid","required":true,"flags":["FK"]},{"name":"status","type":"character varying(24)","required":true,"flags":[]},{"name":"picked_at","type":"timestamp with time zone","required":false,"flags":[]},{"name":"placed_at","type":"timestamp with time zone","required":false,"flags":[]}],"desc":"PostgreSQL · wcs.execution_movements · migration 000001 và 000002","keys":["CREATE UNIQUE INDEX execution_movements_job_id_external_movement_id_key ON wcs.execution_movements USING btree (job_id, external_movement_id)","CREATE UNIQUE INDEX execution_movements_job_id_id_key ON wcs.execution_movements USING btree (job_id, id)","CREATE UNIQUE INDEX execution_movements_job_id_movement_no_key ON wcs.execution_movements USING btree (job_id, movement_no)","CREATE UNIQUE INDEX execution_movements_pkey ON wcs.execution_movements USING btree (id)"]},
+      {"id":"load_unit_runtime","domain":"device","cols":[{"name":"warehouse_id","type":"uuid","required":true,"flags":["FK","PK"]},{"name":"load_unit_code","type":"character varying(255)","required":true,"flags":["PK"]},{"name":"load_unit_type","type":"character varying(32)","required":true,"flags":[]},{"name":"holder_type","type":"character varying(24)","required":true,"flags":[]},{"name":"external_location_id","type":"character varying(128)","required":false,"flags":[]},{"name":"location_code","type":"character varying(128)","required":false,"flags":[]},{"name":"device_id","type":"uuid","required":false,"flags":["FK"]},{"name":"station_id","type":"uuid","required":false,"flags":["FK"]},{"name":"active_job_id","type":"uuid","required":false,"flags":["FK"]},{"name":"attributes","type":"jsonb","required":true,"flags":[]},{"name":"updated_at","type":"timestamp with time zone","required":true,"flags":[]}],"desc":"PostgreSQL · wcs.load_unit_runtime · migration 000001 và 000002","keys":["CREATE INDEX idx_load_unit_runtime_location ON wcs.load_unit_runtime USING btree (warehouse_id, external_location_id)","CREATE UNIQUE INDEX load_unit_runtime_pkey ON wcs.load_unit_runtime USING btree (warehouse_id, load_unit_code)"]},
+      {"id":"location_bindings","domain":"map","cols":[{"name":"id","type":"uuid","required":true,"flags":["PK"]},{"name":"warehouse_id","type":"uuid","required":true,"flags":["FK"]},{"name":"map_version_id","type":"uuid","required":true,"flags":["FK","UQ"]},{"name":"external_location_id","type":"character varying(128)","required":true,"flags":["UQ"]},{"name":"location_code","type":"character varying(128)","required":true,"flags":[]},{"name":"binding_type","type":"character varying(24)","required":true,"flags":[]},{"name":"physical_slot_ref","type":"character varying(128)","required":true,"flags":[]},{"name":"status_revision","type":"bigint","required":true,"flags":[]},{"name":"access_index","type":"smallint","required":true,"flags":["UQ"]},{"name":"area_id","type":"uuid","required":true,"flags":["FK"]},{"name":"sub_map_id","type":"uuid","required":false,"flags":["FK"]},{"name":"access_node_id","type":"uuid","required":false,"flags":["FK"]},{"name":"station_id","type":"uuid","required":false,"flags":["FK"]},{"name":"lane_code","type":"character varying(64)","required":false,"flags":[]},{"name":"depth_index","type":"smallint","required":true,"flags":[]},{"name":"approach_dir","type":"smallint","required":true,"flags":[]},{"name":"device_address","type":"jsonb","required":true,"flags":[]},{"name":"max_weight_kg","type":"numeric(10,2)","required":false,"flags":[]},{"name":"is_enabled","type":"boolean","required":true,"flags":[]},{"name":"updated_at","type":"timestamp with time zone","required":true,"flags":[]},{"name":"wms_enabled","type":"boolean","required":true,"flags":[]}],"desc":"PostgreSQL · wcs.location_bindings · migration 000001 và 000002","keys":["CREATE INDEX idx_location_bindings_code ON wcs.location_bindings USING btree (map_version_id, location_code, access_index)","CREATE INDEX idx_location_bindings_lane ON wcs.location_bindings USING btree (map_version_id, lane_code, depth_index)","CREATE UNIQUE INDEX location_bindings_map_version_id_external_location_id_acces_key ON wcs.location_bindings USING btree (map_version_id, external_location_id, access_index)","CREATE UNIQUE INDEX location_bindings_pkey ON wcs.location_bindings USING btree (id)"]},
+      {"id":"map_versions","domain":"map","cols":[{"name":"id","type":"uuid","required":true,"flags":["PK"]},{"name":"warehouse_id","type":"uuid","required":true,"flags":["FK","UQ"]},{"name":"revision","type":"bigint","required":true,"flags":["UQ"]},{"name":"external_catalog_rev","type":"character varying(64)","required":true,"flags":[]},{"name":"status","type":"character varying(16)","required":true,"flags":[]},{"name":"published_at","type":"timestamp with time zone","required":false,"flags":[]},{"name":"created_at","type":"timestamp with time zone","required":true,"flags":[]}],"desc":"PostgreSQL · wcs.map_versions · migration 000001 và 000002","keys":["CREATE UNIQUE INDEX map_versions_pkey ON wcs.map_versions USING btree (id)","CREATE UNIQUE INDEX map_versions_warehouse_id_revision_key ON wcs.map_versions USING btree (warehouse_id, revision)","CREATE UNIQUE INDEX one_published_map_per_site ON wcs.map_versions USING btree (warehouse_id) WHERE ((status)::text = 'PUBLISHED'::text)"]},
+      {"id":"nodes","domain":"map","cols":[{"name":"id","type":"uuid","required":true,"flags":["PK"]},{"name":"sub_map_id","type":"uuid","required":true,"flags":["FK","UQ"]},{"name":"code","type":"character varying(64)","required":true,"flags":["UQ"]},{"name":"x","type":"integer","required":true,"flags":[]},{"name":"y","type":"integer","required":true,"flags":[]},{"name":"z","type":"integer","required":true,"flags":[]},{"name":"heading_deg","type":"smallint","required":true,"flags":[]},{"name":"point_type","type":"character varying(32)","required":true,"flags":[]},{"name":"required_capabilities","type":"text[]","required":true,"flags":[]},{"name":"attributes","type":"jsonb","required":true,"flags":[]},{"name":"is_enabled","type":"boolean","required":true,"flags":[]}],"desc":"PostgreSQL · wcs.nodes · migration 000001 và 000002","keys":["CREATE UNIQUE INDEX nodes_pkey ON wcs.nodes USING btree (id)","CREATE UNIQUE INDEX nodes_sub_map_id_code_key ON wcs.nodes USING btree (sub_map_id, code)"]},
+      {"id":"operational_areas","domain":"map","cols":[{"name":"id","type":"uuid","required":true,"flags":["PK"]},{"name":"warehouse_id","type":"uuid","required":true,"flags":["FK","UQ"]},{"name":"code","type":"character varying(64)","required":true,"flags":["UQ"]},{"name":"name","type":"character varying(255)","required":true,"flags":[]},{"name":"area_type","type":"character varying(32)","required":true,"flags":[]},{"name":"attributes","type":"jsonb","required":true,"flags":[]},{"name":"created_at","type":"timestamp with time zone","required":true,"flags":[]}],"desc":"PostgreSQL · wcs.operational_areas · migration 000001 và 000002","keys":["CREATE UNIQUE INDEX operational_areas_pkey ON wcs.operational_areas USING btree (id)","CREATE UNIQUE INDEX operational_areas_warehouse_id_code_key ON wcs.operational_areas USING btree (warehouse_id, code)"]},
+      {"id":"resource_leases","domain":"traffic","cols":[{"name":"id","type":"uuid","required":true,"flags":["PK"]},{"name":"warehouse_id","type":"uuid","required":true,"flags":["FK","UQ"]},{"name":"resource_type","type":"character varying(24)","required":true,"flags":["UQ"]},{"name":"resource_key","type":"character varying(128)","required":true,"flags":["UQ"]},{"name":"holder_device_id","type":"uuid","required":true,"flags":["FK"]},{"name":"step_id","type":"uuid","required":true,"flags":["FK"]},{"name":"fencing_token","type":"bigint","required":true,"flags":[]},{"name":"expires_at","type":"timestamp with time zone","required":true,"flags":[]},{"name":"created_at","type":"timestamp with time zone","required":true,"flags":[]}],"desc":"PostgreSQL · wcs.resource_leases · migration 000001 và 000002","keys":["CREATE INDEX idx_resource_leases_expires ON wcs.resource_leases USING btree (expires_at)","CREATE UNIQUE INDEX resource_leases_pkey ON wcs.resource_leases USING btree (id)","CREATE UNIQUE INDEX resource_leases_warehouse_id_resource_type_resource_key_key ON wcs.resource_leases USING btree (warehouse_id, resource_type, resource_key)"]},
+      {"id":"station_flows","domain":"traffic","cols":[{"name":"id","type":"uuid","required":true,"flags":["PK"]},{"name":"job_id","type":"uuid","required":true,"flags":["FK"]},{"name":"station_id","type":"uuid","required":true,"flags":["FK"]},{"name":"send_step_id","type":"uuid","required":true,"flags":["FK"]},{"name":"recv_step_id","type":"uuid","required":true,"flags":["FK"]},{"name":"load_unit_code","type":"character varying(255)","required":true,"flags":[]},{"name":"carry_mode","type":"character varying(24)","required":true,"flags":[]},{"name":"send_status","type":"character varying(24)","required":true,"flags":[]},{"name":"recv_status","type":"character varying(24)","required":true,"flags":[]},{"name":"send_finished_at","type":"timestamp with time zone","required":false,"flags":[]},{"name":"recv_finished_at","type":"timestamp with time zone","required":false,"flags":[]},{"name":"state","type":"character varying(24)","required":true,"flags":[]},{"name":"updated_at","type":"timestamp with time zone","required":true,"flags":[]}],"desc":"PostgreSQL · wcs.station_flows · migration 000001 và 000002","keys":["CREATE UNIQUE INDEX station_flows_pkey ON wcs.station_flows USING btree (id)"]},
+      {"id":"stations","domain":"map","cols":[{"name":"id","type":"uuid","required":true,"flags":["PK"]},{"name":"warehouse_id","type":"uuid","required":true,"flags":["FK"]},{"name":"area_id","type":"uuid","required":true,"flags":["FK"]},{"name":"map_version_id","type":"uuid","required":true,"flags":["FK","UQ"]},{"name":"sub_map_id","type":"uuid","required":false,"flags":["FK"]},{"name":"node_id","type":"uuid","required":false,"flags":["FK"]},{"name":"code","type":"character varying(64)","required":true,"flags":["UQ"]},{"name":"station_type","type":"character varying(32)","required":true,"flags":[]},{"name":"carry_mode","type":"character varying(24)","required":true,"flags":[]},{"name":"capacity","type":"integer","required":true,"flags":[]},{"name":"attributes","type":"jsonb","required":true,"flags":[]},{"name":"status","type":"character varying(32)","required":true,"flags":[]}],"desc":"PostgreSQL · wcs.stations · migration 000001 và 000002","keys":["CREATE UNIQUE INDEX stations_map_version_id_code_key ON wcs.stations USING btree (map_version_id, code)","CREATE UNIQUE INDEX stations_pkey ON wcs.stations USING btree (id)"]},
+      {"id":"step_dependencies","domain":"execution","cols":[{"name":"id","type":"uuid","required":true,"flags":["PK"]},{"name":"step_id","type":"uuid","required":true,"flags":["FK","UQ"]},{"name":"depends_on_step_id","type":"uuid","required":true,"flags":["FK","UQ"]},{"name":"dep_type","type":"character varying(16)","required":true,"flags":[]},{"name":"event_type","type":"character varying(64)","required":false,"flags":[]},{"name":"event_condition","type":"jsonb","required":false,"flags":[]},{"name":"is_satisfied","type":"boolean","required":true,"flags":[]}],"desc":"PostgreSQL · wcs.step_dependencies · migration 000001 và 000002","keys":["CREATE UNIQUE INDEX step_dependencies_pkey ON wcs.step_dependencies USING btree (id)","CREATE UNIQUE INDEX step_dependencies_step_id_depends_on_step_id_key ON wcs.step_dependencies USING btree (step_id, depends_on_step_id)"]},
+      {"id":"steps","domain":"execution","cols":[{"name":"id","type":"uuid","required":true,"flags":["PK"]},{"name":"job_id","type":"uuid","required":true,"flags":["FK","UQ"]},{"name":"movement_id","type":"uuid","required":true,"flags":["FK"]},{"name":"step_no","type":"integer","required":true,"flags":["UQ"]},{"name":"action_type","type":"character varying(32)","required":true,"flags":[]},{"name":"required_capabilities","type":"text[]","required":true,"flags":[]},{"name":"assigned_device_id","type":"uuid","required":false,"flags":["FK"]},{"name":"from_binding_id","type":"uuid","required":false,"flags":["FK"]},{"name":"to_binding_id","type":"uuid","required":false,"flags":["FK"]},{"name":"params","type":"jsonb","required":true,"flags":[]},{"name":"status","type":"character varying(24)","required":true,"flags":[]},{"name":"retry_count","type":"integer","required":true,"flags":[]},{"name":"started_at","type":"timestamp with time zone","required":false,"flags":[]},{"name":"finished_at","type":"timestamp with time zone","required":false,"flags":[]}],"desc":"PostgreSQL · wcs.steps · migration 000001 và 000002","keys":["CREATE INDEX idx_steps_status ON wcs.steps USING btree (status, job_id)","CREATE UNIQUE INDEX steps_job_id_step_no_key ON wcs.steps USING btree (job_id, step_no)","CREATE UNIQUE INDEX steps_pkey ON wcs.steps USING btree (id)"]},
+      {"id":"sub_maps","domain":"map","cols":[{"name":"id","type":"uuid","required":true,"flags":["PK"]},{"name":"warehouse_id","type":"uuid","required":true,"flags":["FK","UQ"]},{"name":"area_id","type":"uuid","required":true,"flags":["FK"]},{"name":"map_version_id","type":"uuid","required":true,"flags":["FK","UQ"]},{"name":"code","type":"character varying(64)","required":true,"flags":["UQ"]},{"name":"floor_no","type":"integer","required":true,"flags":[]},{"name":"coordinate_system","type":"character varying(24)","required":true,"flags":[]},{"name":"width_mm","type":"integer","required":true,"flags":[]},{"name":"height_mm","type":"integer","required":true,"flags":[]},{"name":"origin_x_mm","type":"integer","required":true,"flags":[]},{"name":"origin_y_mm","type":"integer","required":true,"flags":[]},{"name":"attributes","type":"jsonb","required":true,"flags":[]},{"name":"is_active","type":"boolean","required":true,"flags":[]},{"name":"created_at","type":"timestamp with time zone","required":true,"flags":[]}],"desc":"PostgreSQL · wcs.sub_maps · migration 000001 và 000002","keys":["CREATE UNIQUE INDEX sub_maps_pkey ON wcs.sub_maps USING btree (id)","CREATE UNIQUE INDEX sub_maps_warehouse_id_code_map_version_id_key ON wcs.sub_maps USING btree (warehouse_id, code, map_version_id)"]},
+      {"id":"topology_links","domain":"map","cols":[{"name":"id","type":"uuid","required":true,"flags":["PK"]},{"name":"map_version_id","type":"uuid","required":true,"flags":["FK","UQ"]},{"name":"from_station_id","type":"uuid","required":true,"flags":["FK","UQ"]},{"name":"to_station_id","type":"uuid","required":true,"flags":["FK","UQ"]},{"name":"link_type","type":"character varying(32)","required":true,"flags":["UQ"]},{"name":"required_capabilities","type":"text[]","required":true,"flags":[]},{"name":"travel_cost_ms","type":"integer","required":true,"flags":[]},{"name":"bidirectional","type":"boolean","required":true,"flags":[]},{"name":"attributes","type":"jsonb","required":true,"flags":[]},{"name":"is_enabled","type":"boolean","required":true,"flags":[]}],"desc":"PostgreSQL · wcs.topology_links · migration 000001 và 000002","keys":["CREATE UNIQUE INDEX topology_links_map_version_id_from_station_id_to_station_id_key ON wcs.topology_links USING btree (map_version_id, from_station_id, to_station_id, link_type)","CREATE UNIQUE INDEX topology_links_pkey ON wcs.topology_links USING btree (id)"]},
+      {"id":"traffic_zones","domain":"map","cols":[{"name":"id","type":"uuid","required":true,"flags":["PK"]},{"name":"map_version_id","type":"uuid","required":true,"flags":["FK","UQ"]},{"name":"sub_map_id","type":"uuid","required":false,"flags":["FK"]},{"name":"code","type":"character varying(64)","required":true,"flags":["UQ"]},{"name":"zone_type","type":"character varying(32)","required":true,"flags":[]},{"name":"max_devices","type":"integer","required":true,"flags":[]},{"name":"node_codes","type":"text[]","required":true,"flags":[]},{"name":"geometry","type":"jsonb","required":true,"flags":[]},{"name":"is_locked","type":"boolean","required":true,"flags":[]}],"desc":"PostgreSQL · wcs.traffic_zones · migration 000001 và 000002","keys":["CREATE UNIQUE INDEX traffic_zones_map_version_id_code_key ON wcs.traffic_zones USING btree (map_version_id, code)","CREATE UNIQUE INDEX traffic_zones_pkey ON wcs.traffic_zones USING btree (id)"]},
+      {"id":"warehouses","domain":"map","cols":[{"name":"id","type":"uuid","required":true,"flags":["PK"]},{"name":"external_site_id","type":"character varying(128)","required":true,"flags":["UQ"]},{"name":"warehouse_code","type":"character varying(100)","required":true,"flags":["UQ"]},{"name":"name","type":"character varying(255)","required":true,"flags":[]},{"name":"mode","type":"character varying(32)","required":true,"flags":[]},{"name":"status","type":"character varying(32)","required":true,"flags":[]},{"name":"created_at","type":"timestamp with time zone","required":true,"flags":[]},{"name":"updated_at","type":"timestamp with time zone","required":true,"flags":[]}],"desc":"PostgreSQL · wcs.warehouses · migration 000001 và 000002","keys":["CREATE UNIQUE INDEX warehouses_external_site_id_key ON wcs.warehouses USING btree (external_site_id)","CREATE UNIQUE INDEX warehouses_pkey ON wcs.warehouses USING btree (id)","CREATE UNIQUE INDEX warehouses_warehouse_code_key ON wcs.warehouses USING btree (warehouse_code)"]},
+      {"id":"wcs_dlq","domain":"integration","cols":[{"name":"id","type":"uuid","required":true,"flags":["PK"]},{"name":"inbox_id","type":"uuid","required":true,"flags":["FK","UQ"]},{"name":"error_message","type":"text","required":true,"flags":[]},{"name":"status","type":"character varying(24)","required":true,"flags":[]},{"name":"failed_at","type":"timestamp with time zone","required":true,"flags":[]},{"name":"resolved_at","type":"timestamp with time zone","required":false,"flags":[]}],"desc":"PostgreSQL · wcs.wcs_dlq · migration 000001 và 000002","keys":["CREATE UNIQUE INDEX wcs_dlq_inbox_id_key ON wcs.wcs_dlq USING btree (inbox_id)","CREATE UNIQUE INDEX wcs_dlq_pkey ON wcs.wcs_dlq USING btree (id)"]},
+      {"id":"wcs_inbox","domain":"integration","cols":[{"name":"id","type":"uuid","required":true,"flags":["PK"]},{"name":"event_id","type":"character varying(128)","required":true,"flags":["UQ"]},{"name":"event_type","type":"character varying(64)","required":true,"flags":[]},{"name":"aggregate_id","type":"character varying(128)","required":true,"flags":[]},{"name":"aggregate_version","type":"bigint","required":true,"flags":[]},{"name":"payload_hash","type":"character varying(64)","required":true,"flags":[]},{"name":"payload","type":"jsonb","required":true,"flags":[]},{"name":"status","type":"character varying(24)","required":true,"flags":[]},{"name":"retry_count","type":"integer","required":true,"flags":[]},{"name":"received_at","type":"timestamp with time zone","required":true,"flags":[]},{"name":"processed_at","type":"timestamp with time zone","required":false,"flags":[]}],"desc":"PostgreSQL · wcs.wcs_inbox · migration 000001 và 000002","keys":["CREATE INDEX idx_wcs_inbox_status ON wcs.wcs_inbox USING btree (status, received_at)","CREATE UNIQUE INDEX wcs_inbox_event_id_key ON wcs.wcs_inbox USING btree (event_id)","CREATE UNIQUE INDEX wcs_inbox_pkey ON wcs.wcs_inbox USING btree (id)"]},
+      {"id":"wcs_outbox","domain":"integration","cols":[{"name":"id","type":"uuid","required":true,"flags":["PK"]},{"name":"event_id","type":"character varying(128)","required":true,"flags":["UQ"]},{"name":"event_type","type":"character varying(64)","required":true,"flags":[]},{"name":"execution_id","type":"character varying(128)","required":true,"flags":["UQ"]},{"name":"sequence","type":"bigint","required":true,"flags":["UQ"]},{"name":"partition_key","type":"character varying(128)","required":true,"flags":[]},{"name":"payload","type":"jsonb","required":true,"flags":[]},{"name":"status","type":"character varying(24)","required":true,"flags":[]},{"name":"retry_count","type":"integer","required":true,"flags":[]},{"name":"created_at","type":"timestamp with time zone","required":true,"flags":[]},{"name":"published_at","type":"timestamp with time zone","required":false,"flags":[]}],"desc":"PostgreSQL · wcs.wcs_outbox · migration 000001 và 000002","keys":["CREATE INDEX idx_wcs_outbox_pending ON wcs.wcs_outbox USING btree (status, created_at)","CREATE UNIQUE INDEX wcs_outbox_event_id_key ON wcs.wcs_outbox USING btree (event_id)","CREATE UNIQUE INDEX wcs_outbox_execution_id_sequence_key ON wcs.wcs_outbox USING btree (execution_id, sequence)","CREATE UNIQUE INDEX wcs_outbox_pkey ON wcs.wcs_outbox USING btree (id)"]}
+    ], edges: [
+      {"to":"devices","label":"device_id → id","from":"alarms"},
+      {"to":"execution_jobs","label":"job_id → id","from":"alarms"},
+      {"to":"warehouses","label":"warehouse_id → id","from":"alarms"},
+      {"to":"devices","label":"device_id → id","from":"commands"},
+      {"to":"steps","label":"step_id → id","from":"commands"},
+      {"to":"devices","label":"device_id → id","from":"device_events"},
+      {"to":"nodes","label":"current_node_id → id","from":"device_runtime"},
+      {"to":"stations","label":"current_station_id → id","from":"device_runtime"},
+      {"to":"steps","label":"current_step_id → id","from":"device_runtime"},
+      {"to":"sub_maps","label":"current_sub_map_id → id","from":"device_runtime"},
+      {"to":"devices","label":"device_id → id","from":"device_runtime"},
+      {"to":"operational_areas","label":"area_id → id","from":"devices"},
+      {"to":"warehouses","label":"warehouse_id → id","from":"devices"},
+      {"to":"nodes","label":"from_node_id → id","from":"edges"},
+      {"to":"sub_maps","label":"sub_map_id → id","from":"edges"},
+      {"to":"nodes","label":"to_node_id → id","from":"edges"},
+      {"to":"map_versions","label":"map_version_id → id","from":"execution_jobs"},
+      {"to":"warehouses","label":"warehouse_id → id","from":"execution_jobs"},
+      {"to":"location_bindings","label":"from_binding_id → id","from":"execution_movements"},
+      {"to":"execution_jobs","label":"job_id → id","from":"execution_movements"},
+      {"to":"location_bindings","label":"to_binding_id → id","from":"execution_movements"},
+      {"to":"execution_jobs","label":"active_job_id → id","from":"load_unit_runtime"},
+      {"to":"devices","label":"device_id → id","from":"load_unit_runtime"},
+      {"to":"stations","label":"station_id → id","from":"load_unit_runtime"},
+      {"to":"warehouses","label":"warehouse_id → id","from":"load_unit_runtime"},
+      {"to":"nodes","label":"access_node_id → id","from":"location_bindings"},
+      {"to":"operational_areas","label":"area_id → id","from":"location_bindings"},
+      {"to":"map_versions","label":"map_version_id → id","from":"location_bindings"},
+      {"to":"stations","label":"station_id → id","from":"location_bindings"},
+      {"to":"sub_maps","label":"sub_map_id → id","from":"location_bindings"},
+      {"to":"warehouses","label":"warehouse_id → id","from":"location_bindings"},
+      {"to":"warehouses","label":"warehouse_id → id","from":"map_versions"},
+      {"to":"sub_maps","label":"sub_map_id → id","from":"nodes"},
+      {"to":"warehouses","label":"warehouse_id → id","from":"operational_areas"},
+      {"to":"devices","label":"holder_device_id → id","from":"resource_leases"},
+      {"to":"steps","label":"step_id → id","from":"resource_leases"},
+      {"to":"warehouses","label":"warehouse_id → id","from":"resource_leases"},
+      {"to":"execution_jobs","label":"job_id → id","from":"station_flows"},
+      {"to":"steps","label":"recv_step_id → id","from":"station_flows"},
+      {"to":"steps","label":"send_step_id → id","from":"station_flows"},
+      {"to":"stations","label":"station_id → id","from":"station_flows"},
+      {"to":"operational_areas","label":"area_id → id","from":"stations"},
+      {"to":"map_versions","label":"map_version_id → id","from":"stations"},
+      {"to":"nodes","label":"node_id → id","from":"stations"},
+      {"to":"sub_maps","label":"sub_map_id → id","from":"stations"},
+      {"to":"warehouses","label":"warehouse_id → id","from":"stations"},
+      {"to":"steps","label":"depends_on_step_id → id","from":"step_dependencies"},
+      {"to":"steps","label":"step_id → id","from":"step_dependencies"},
+      {"to":"devices","label":"assigned_device_id → id","from":"steps"},
+      {"to":"location_bindings","label":"from_binding_id → id","from":"steps"},
+      {"to":"execution_jobs","label":"job_id → id","from":"steps"},
+      {"to":"execution_movements","label":"job_id, movement_id → job_id, id","from":"steps"},
+      {"to":"location_bindings","label":"to_binding_id → id","from":"steps"},
+      {"to":"operational_areas","label":"area_id → id","from":"sub_maps"},
+      {"to":"map_versions","label":"map_version_id → id","from":"sub_maps"},
+      {"to":"warehouses","label":"warehouse_id → id","from":"sub_maps"},
+      {"to":"stations","label":"from_station_id → id","from":"topology_links"},
+      {"to":"map_versions","label":"map_version_id → id","from":"topology_links"},
+      {"to":"stations","label":"to_station_id → id","from":"topology_links"},
+      {"to":"map_versions","label":"map_version_id → id","from":"traffic_zones"},
+      {"to":"sub_maps","label":"sub_map_id → id","from":"traffic_zones"},
+      {"to":"wcs_inbox","label":"inbox_id → id","from":"wcs_dlq"}
+    ]};
+    const current = new URLSearchParams(location.search).get('schema') === 'current';
+    const orderRank = new Map(TABLE_ORDER.map((id, idx) => [id, idx]));
+    const {tables: RAW_TABLES, edges: RELATIONS} = current ? physical : design;
+    const TABLES = [...RAW_TABLES].sort((a, b) => (orderRank.get(a.id) ?? 999) - (orderRank.get(b.id) ?? 999));
+    const CARD_W = 282, HEADER_H = 32, ROW_H = 22, PAD_BOTTOM = 10, TOP_PAD = 44;
+    const tableHeight = (t) => HEADER_H + t.cols.length * ROW_H + PAD_BOTTOM;
+    const byDomain = Object.keys(DOMAINS).slice(1);
+    byDomain.forEach((k,i)=>{
+      let top=TOP_PAD;
+      for(const t of TABLES.filter(t=>t.domain===k)){
+        t.x=24+i*(CARD_W+64); t.y=top; top+=tableHeight(t)+42;
+      }
+    });
+    document.querySelectorAll('[data-mode]').forEach(a=>a.setAttribute('aria-current',a.dataset.mode===(current?'current':'target')?'page':'false'));
+    document.getElementById('stat-tables').textContent=TABLES.length;
+    document.getElementById('stat-rels').textContent=RELATIONS.length;
+    document.getElementById('stat-cols').textContent=TABLES.reduce((n,t)=>n+t.cols.length,0);
+    document.getElementById('mode-note').textContent=current?
+      'Hiện trạng theo migration 000001 và 000002. Các đường nối là khóa ngoại PostgreSQL.':
+      'Thiết kế đích theo DBML. Các đường nối là quan hệ dự kiến. Nhãn + đánh dấu tám bảng đề xuất thêm.';
+    let activeDomain='execution', selectedTableId='execution_jobs', searchQuery='', zoom=0.85;
+    let lastCanvasW=2200,lastCanvasH=1600;
+    const STORAGE_KEY='wcs_erd_'+(current?'physical25':'target35');
+    let customPos = {};
+    try { customPos = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}') || {}; } catch (_) { customPos = {}; }
+    const savePositions = () => { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(customPos)); } catch (_) {} };
+    let currentBoxes = new Map();
+    const tableById = new Map(TABLES.map((t) => [t.id, t]));
+    const getCssVar = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim() || '#64748b';
+
+    function renderTabs() {
+      const c = document.getElementById('domain-tabs'); c.innerHTML = '';
+      for (const [k, m] of Object.entries(DOMAINS)) {
+        const b = document.createElement('button'); b.type = 'button';
+        b.className = `tab-btn ${k === activeDomain ? 'active' : ''}`;
+        b.textContent = m.label.split(' (')[0] + ' (' + TABLES.filter(t=>k==='all'||t.domain===k).length + ')';
+        b.onclick = () => { activeDomain = k; searchQuery=''; document.getElementById('search-input').value='';selectedTableId = getVisibleTables()[0]?.id ?? null; renderAll(); focusTable(); };
+        c.appendChild(b);
+      }
+    }
+
+    function getVisibleTables() {
+      const q = searchQuery.trim().toLowerCase();
+      return TABLES.filter((t) => {
+        if (activeDomain !== 'all' && t.domain !== activeDomain) return false;
+        if (!q) return true;
+        return t.id.toLowerCase().includes(q) || t.desc.toLowerCase().includes(q) || t.cols.some((c) => c.name.toLowerCase().includes(q));
+      });
+    }
+
+    function computeLayout(visible) {
+      if (activeDomain === 'all' && !searchQuery.trim()) {
+        return new Map(visible.map((t) => {
+          const pos = customPos[t.id] || { x: t.x, y: t.y };
+          return [t.id, { x: pos.x, y: pos.y, w: CARD_W, h: tableHeight(t) }];
+        }));
+      }
+      const cols = Math.min(4, Math.max(1, visible.length)), colY = new Array(cols).fill(TOP_PAD), map = new Map();
+      visible.forEach((t, i) => {
+        const c = i % cols, h = tableHeight(t);
+        const key = `${activeDomain}:${t.id}`;
+        const pos = customPos[key];
+        map.set(t.id, { x: pos ? pos.x : (24 + c * (CARD_W + 48)), y: pos ? pos.y : colY[c], w: CARD_W, h });
+        colY[c] += h + 34;
+      });
+      return map;
+    }
+
+    function edgePath(a, b, selfLoop) {
+      if (selfLoop) {
+        const sx = a.x + a.w, sy = a.y + 22;
+        return `M ${sx} ${sy} C ${sx+38} ${sy-20}, ${sx+38} ${sy+44}, ${sx} ${sy+28}`;
+      }
+      const acx = a.x + a.w/2, bcx = b.x + b.w/2;
+      const fr = acx <= bcx;
+      const y1 = a.y + Math.min(a.h/2, 48);
+      const y2 = b.y + Math.min(b.h/2, 48);
+      if (Math.abs(bcx - acx) > CARD_W * 1.35 && Math.abs(y1 - y2) < 90) {
+        const sx = a.x + a.w * (fr ? 0.72 : 0.28);
+        const sy = a.y;
+        const tx = b.x + b.w * (fr ? 0.28 : 0.72);
+        const ty = b.y;
+        const arcY = Math.max(10, Math.min(a.y, b.y) - 28);
+        return `M ${sx} ${sy} C ${sx} ${arcY}, ${tx} ${arcY}, ${tx} ${ty}`;
+      }
+      const x1 = fr ? a.x + a.w : a.x;
+      const x2 = fr ? b.x : b.x + b.w;
+      const dx = Math.max(36, Math.abs(x2 - x1) * 0.44);
+      return `M ${x1} ${y1} C ${fr ? x1+dx : x1-dx} ${y1}, ${fr ? x2-dx : x2+dx} ${y2}, ${x2} ${y2}`;
+    }
+
+    function renderSVG() {
+      const svg = document.getElementById('erd-svg'), visible = getVisibleTables(), vSet = new Set(visible.map((t) => t.id)), boxes = computeLayout(visible);
+      currentBoxes = boxes;
+      let maxX = 800, maxY = 500;
+      for (const b of boxes.values()) { maxX = Math.max(maxX, b.x + b.w + 80); maxY = Math.max(maxY, b.y + b.h + 80); }
+      lastCanvasW = maxX; lastCanvasH = maxY;
+      svg.setAttribute('viewBox', `0 0 ${maxX} ${maxY}`);
+      svg.setAttribute('width', String(Math.round(maxX * zoom)));
+      svg.setAttribute('height', String(Math.round(maxY * zoom)));
+
+      const relIds = new Set();
+      if (selectedTableId && vSet.has(selectedTableId)) {
+        relIds.add(selectedTableId);
+        for (const r of RELATIONS) { if (r.from === selectedTableId) relIds.add(r.to); if (r.to === selectedTableId) relIds.add(r.from); }
+      }
+      const cardBg = getCssVar('--card'), borderCol = getCssVar('--border'), fgCol = getCssVar('--foreground'), mutedCol = getCssVar('--muted-foreground'), primaryCol = getCssVar('--primary');
+      let html = `<title id="erd-title">Quan hệ dữ liệu WCS</title><desc id="erd-desc">Mũi tên từ bảng chứa khóa ngoại đến bảng được tham chiếu.</desc><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="${mutedCol}" /></marker><marker id="arrow-hi" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="${primaryCol}" /></marker></defs>`;
+
+      RELATIONS.forEach((r, idx) => {
+        if (!vSet.has(r.from) || !vSet.has(r.to)) return;
+        const a = boxes.get(r.from), b = boxes.get(r.to);
+        const isHi = selectedTableId && (r.from === selectedTableId || r.to === selectedTableId);
+        const isDim = selectedTableId && vSet.has(selectedTableId) && !isHi;
+        const d = edgePath(a, b, r.from === r.to);
+        html += `<path data-edge-idx="${idx}" data-from="${r.from}" data-to="${r.to}" d="${d}" class="erd-edge ${isHi ? 'highlighted' : isDim ? 'dimmed' : ''}" stroke="${isHi ? primaryCol : mutedCol}" stroke-width="${isHi ? 2.2 : 1.3}" stroke-opacity="${isHi ? 0.96 : 0.45}" marker-end="url(#${isHi ? 'arrow-hi' : 'arrow'})" />`;
+      });
+
+      for (const t of visible) {
+        const box = boxes.get(t.id), domColor = getCssVar(DOMAINS[t.domain].colorVar), isSel = t.id === selectedTableId, isDim = selectedTableId && vSet.has(selectedTableId) && !relIds.has(t.id);
+        html += `<g class="erd-node ${isDim ? 'dimmed' : ''}" data-table="${t.id}" transform="translate(${box.x}, ${box.y})">`;
+        html += `<rect x="0" y="0" width="${box.w}" height="${box.h}" rx="8" fill="${cardBg}" stroke="${isSel ? primaryCol : borderCol}" stroke-width="${isSel ? 2.2 : 1.15}" />`;
+        html += `<path d="M 0 8 Q 0 0 8 0 L ${box.w-8} 0 Q ${box.w} 0 ${box.w} 8 L ${box.w} ${HEADER_H} L 0 ${HEADER_H} Z" fill="${domColor}" fill-opacity="0.15" />`;
+        html += `<line x1="0" y1="${HEADER_H}" x2="${box.w}" y2="${HEADER_H}" stroke="${domColor}" stroke-opacity="0.48" stroke-width="1" />`;
+        html += `<circle cx="13" cy="${HEADER_H/2}" r="4" fill="${domColor}" />`;
+        html += `<text x="23" y="21" font-size="12.5" font-weight="700" font-family="ui-monospace, Consolas, monospace" fill="${fgCol}">${!current && ADDED_TABLES.has(t.id)?'+ ':''}${t.id}</text>`;
+        t.cols.forEach((col, i) => {
+          const ry = HEADER_H + 16 + i * ROW_H, badge = col.flags?.length ? col.flags.join('/') : '', lbl = col.name.length > 24 ? col.name.slice(0,23)+'…' : col.name;
+          html += `<text x="10" y="${ry}" font-size="11.5" font-family="ui-monospace, Consolas, monospace" fill="${badge.includes('PK') ? domColor : fgCol}" font-weight="${badge.includes('PK') ? '600' : '400'}">${lbl}</text>`;
+          if (badge) html += `<text x="${box.w-10}" y="${ry}" text-anchor="end" font-size="10.5" font-family="ui-monospace, Consolas, monospace" fill="${badge.includes('PK') ? domColor : mutedCol}" font-weight="${badge.includes('PK') ? '600' : '500'}">${badge}</text>`;
+        });
+        html += `</g>`;
+      }
+      svg.innerHTML = html;
+      attachNodeDragHandlers(svg);
+    }
+
+    function attachNodeDragHandlers(svg) {
+      svg.querySelectorAll('.erd-node').forEach((el) => {
+        el.addEventListener('mousedown', (e) => {
+          if (e.button !== 0) return;
+          e.stopPropagation();
+          const id = el.getAttribute('data-table');
+          const box = currentBoxes.get(id);
+          if (!box) return;
+          const startClientX = e.clientX, startClientY = e.clientY;
+          const origX = box.x, origY = box.y;
+          let moved = false;
+
+          // Bring dragged table to top of SVG stacking order
+          svg.appendChild(el);
+          el.classList.add('dragging-node');
+
+          const connectedEdges = Array.from(svg.querySelectorAll(`.erd-edge[data-from="${id}"], .erd-edge[data-to="${id}"]`));
+
+          const onMove = (ev) => {
+            const dxPx = ev.clientX - startClientX;
+            const dyPx = ev.clientY - startClientY;
+            if (!moved && Math.hypot(dxPx, dyPx) < 4) return;
+            moved = true;
+
+            const nx = Math.max(12, Math.round(origX + dxPx / zoom));
+            const ny = Math.max(12, Math.round(origY + dyPx / zoom));
+            box.x = nx;
+            box.y = ny;
+            el.setAttribute('transform', `translate(${nx}, ${ny})`);
+
+            // Live-update all connected FK arrows
+            for (const pathEl of connectedEdges) {
+              const fId = pathEl.getAttribute('data-from');
+              const tId = pathEl.getAttribute('data-to');
+              const a = currentBoxes.get(fId), b = currentBoxes.get(tId);
+              if (a && b) pathEl.setAttribute('d', edgePath(a, b, fId === tId));
+            }
+
+            // Expand SVG canvas smoothly if dragged beyond current bounds
+            if (nx + box.w + 80 > lastCanvasW || ny + box.h + 80 > lastCanvasH) {
+              lastCanvasW = Math.max(lastCanvasW, nx + box.w + 80);
+              lastCanvasH = Math.max(lastCanvasH, ny + box.h + 80);
+              svg.setAttribute('viewBox', `0 0 ${lastCanvasW} ${lastCanvasH}`);
+              svg.setAttribute('width', String(Math.round(lastCanvasW * zoom)));
+              svg.setAttribute('height', String(Math.round(lastCanvasH * zoom)));
+            }
+          };
+
+          const onUp = () => {
+            window.removeEventListener('mousemove', onMove);
+            window.removeEventListener('mouseup', onUp);
+            el.classList.remove('dragging-node');
+            if (moved) {
+              const key = (activeDomain === 'all' && !searchQuery.trim()) ? id : `${activeDomain}:${id}`;
+              customPos[key] = { x: box.x, y: box.y };
+              savePositions();
+            } else {
+              selectedTableId = selectedTableId === id ? null : id;
+              renderSVG();
+              renderInspector();
+            }
+          };
+
+          window.addEventListener('mousemove', onMove);
+          window.addEventListener('mouseup', onUp);
+        });
+      });
+    }
+
+    function renderInspector() {
+      const titleEl = document.getElementById('insp-title'), descEl = document.getElementById('insp-desc'), bodyEl = document.getElementById('insp-body');
+      const t = selectedTableId ? tableById.get(selectedTableId) : null;
+      if (!t) { titleEl.textContent = 'Chọn một bảng trên sơ đồ'; descEl.textContent = ''; bodyEl.innerHTML = ''; return; }
+      const dom = DOMAINS[t.domain];
+      const isAdded = !current && ADDED_TABLES.has(t.id);
+      titleEl.innerHTML = `<span style="font-family:var(--font-mono)">${t.id}</span> <span style="padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;background:color-mix(in srgb, var(${dom.colorVar}) 14%, transparent);color:var(${dom.colorVar})">${dom.label}</span>${isAdded ? ' <span style="padding:2px 7px;border-radius:6px;font-size:10.5px;font-weight:600;background:rgba(191,69,32,0.12);color:#bf4520">+ Bổ sung đích</span>' : ''}`;
+      descEl.textContent = t.desc;
+      const out = RELATIONS.filter((r) => r.from === t.id), inc = RELATIONS.filter((r) => r.to === t.id && r.from !== t.id);
+      const colsHtml = t.cols.map((c) => `<div class="col-row"><div><div class="col-name">${c.name}</div><div class="col-type">${c.type} · ${c.required?'NOT NULL':'NULL'}</div></div><div style="display:flex;gap:4px">${(c.flags||[]).map((f)=>`<span class="flag ${f==='PK'?'pk':''}">${f}</span>`).join('')}</div></div>`).join('');
+      const chip = (tg, ar, lb) => `<button type="button" data-jump="${tg}" class="rel-chip"><span>${ar}</span><span>${tg}</span><span style="color:var(--muted-foreground)">(${lb})</span></button>`;
+      bodyEl.innerHTML = `${out.length?`<div><div class="insp-section-title">FK đi (${out.length})</div><div class="rel-chips">${out.map(r=>chip(r.to,'→',r.label)).join('')}</div></div>`:''}${inc.length?`<div><div class="insp-section-title">FK đến (${inc.length})</div><div class="rel-chips">${inc.map(r=>chip(r.from,'←',r.label)).join('')}</div></div>`:''}<div><div class="insp-section-title">Cột (${t.cols.length})</div><div class="col-list">${colsHtml}</div></div>`;
+      if(t.keys.length){
+        const details=document.createElement('details');
+        const summary=document.createElement('summary');
+        summary.textContent=current?'Chỉ mục PostgreSQL':'Khóa ghép';
+        details.append(summary);
+        for(const key of t.keys){const p=document.createElement('p');p.style='font:12px/1.6 Consolas,monospace;overflow-wrap:anywhere;margin:8px 0';p.textContent=key;details.append(p)}
+        bodyEl.append(details);
+      }
+      bodyEl.querySelectorAll('[data-jump]').forEach((b) => b.addEventListener('click', () => { selectedTableId = b.getAttribute('data-jump'); const obj = tableById.get(selectedTableId); if (activeDomain !== 'all' && obj && obj.domain !== activeDomain) { activeDomain = 'all'; renderTabs(); } searchQuery=''; document.getElementById('search-input').value=''; renderSVG(); renderInspector(); focusTable(); }));
+    }
+
+    function focusTable(){
+      const box=currentBoxes.get(selectedTableId);
+      const v=document.getElementById('svg-viewport');
+      if(box)v.scrollTo(Math.max(0,box.x*zoom-30),Math.max(0,box.y*zoom-30));
+    }
+    function renderAll() { renderTabs(); renderSVG(); renderInspector(); document.getElementById('zoom-label').textContent = `${Math.round(zoom*100)}%`; }
+    function fitZoom() { const vp = document.getElementById('svg-viewport'); zoom = Math.max(0.35, +Math.min((vp.clientWidth-28)/lastCanvasW, (vp.clientHeight-28)/lastCanvasH, 1.25).toFixed(2)); renderSVG(); document.getElementById('zoom-label').textContent = `${Math.round(zoom*100)}%`; }
+
+    document.getElementById('search-input').addEventListener('input', (e) => { searchQuery=e.target.value; activeDomain='all'; selectedTableId=getVisibleTables()[0]?.id??null; renderAll(); focusTable(); });
+    document.getElementById('reset-btn').addEventListener('click', () => { activeDomain='execution'; selectedTableId='execution_jobs'; searchQuery=''; zoom=0.85; customPos={}; savePositions(); document.getElementById('search-input').value=''; renderAll(); focusTable(); });
+    document.getElementById('zoom-in').addEventListener('click', () => { zoom = Math.min(1.8, +(zoom+0.1).toFixed(2)); renderAll(); });
+    document.getElementById('zoom-out').addEventListener('click', () => { zoom = Math.max(0.35, +(zoom-0.1).toFixed(2)); renderAll(); });
+    document.getElementById('zoom-fit').addEventListener('click', fitZoom);
+
+    const wsEl = document.getElementById('workspace'), tiBtn = document.getElementById('toggle-inspector');
+    tiBtn.addEventListener('click', () => { const h = wsEl.classList.toggle('inspector-hidden'); tiBtn.textContent = h ? 'Hiện chi tiết' : 'Ẩn chi tiết'; });
+    const cc = document.getElementById('canvas-card'), fsBtn = document.getElementById('toggle-fullscreen');
+    const setFS = (on) => { cc.classList.toggle('is-fullscreen', on); fsBtn.textContent = on ? '✕ Thoát toàn màn hình' : '⛶ Toàn màn hình'; document.body.style.overflow = on ? 'hidden' : ''; };
+    fsBtn.addEventListener('click', () => setFS(!cc.classList.contains('is-fullscreen')));
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && cc.classList.contains('is-fullscreen')) setFS(false); });
+
+    const vpEl = document.getElementById('svg-viewport'); let pan=false, sx=0, sy=0, sl=0, st=0;
+    vpEl.addEventListener('mousedown', (e) => { if (e.target.closest('.erd-node')) return; pan=true; vpEl.classList.add('dragging'); sx=e.clientX; sy=e.clientY; sl=vpEl.scrollLeft; st=vpEl.scrollTop; });
+    window.addEventListener('mousemove', (e) => { if (!pan) return; vpEl.scrollLeft = sl-(e.clientX-sx); vpEl.scrollTop = st-(e.clientY-sy); });
+    window.addEventListener('mouseup', () => { pan=false; vpEl.classList.remove('dragging'); });
+    vpEl.addEventListener('wheel', (e) => { if (!e.ctrlKey) return; e.preventDefault(); zoom = e.deltaY<0 ? Math.min(1.8,+(zoom+0.08).toFixed(2)) : Math.max(0.35,+(zoom-0.08).toFixed(2)); renderSVG(); document.getElementById('zoom-label').textContent = `${Math.round(zoom*100)}%`; }, { passive: false });
+
+    function syncFromHash() {
+      const wanted = location.hash.slice(1);
+      if (tableById.has(wanted)) { selectedTableId = wanted; activeDomain = tableById.get(wanted).domain; return true; }
+      return false;
+    }
+    window.addEventListener('hashchange', () => {
+      if (syncFromHash()) { searchQuery = ''; document.getElementById('search-input').value = ''; renderAll(); focusTable(); }
+    });
+    syncFromHash();
+    renderAll(); focusTable();
+  </script>
+</body>
+</html>

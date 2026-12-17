@@ -1,0 +1,9 @@
+<svg width="500" height="500" viewBox="0 0 500 500" fill="none" xmlns="http://www.w3.org/2000/svg">
+<rect width="500" height="500" fill="#A4D3FE" fill-opacity="0.4"/>
+<rect x="0.25" y="0.25" width="499.5" height="499.5" stroke="#D8D8D8" stroke-opacity="0.2" stroke-width="0.5"/>
+<path d="M250 0V137.5" stroke="#7C8DB5" stroke-opacity="0.7" stroke-width="8"/>
+<path d="M250 500V362.5" stroke="#7C8DB5" stroke-opacity="0.7" stroke-width="8"/>
+<path d="M500 250L365.854 250" stroke="#7C8DB5" stroke-opacity="0.7" stroke-width="8"/>
+<circle cx="250" cy="250" r="124.4" fill="white" stroke="#076EB8" stroke-width="1.2"/>
+<path d="M205.25 175C199.027 175 194 179.788 194 185.714V314.286C194 320.212 199.027 325 205.25 325H261.5C286.355 325 306.5 305.815 306.5 282.143C306.5 266.574 297.781 252.913 284.703 245.413C291.277 237.946 295.25 228.337 295.25 217.857C295.25 194.185 275.105 175 250.25 175H205.25ZM250.25 239.286H216.5V196.429H250.25C262.66 196.429 272.75 206.038 272.75 217.857C272.75 229.676 262.66 239.286 250.25 239.286ZM216.5 260.714H261.5C273.91 260.714 284 270.324 284 282.143C284 293.962 273.91 303.571 261.5 303.571H216.5V260.714Z" fill="#076EB8"/>
+</svg>
