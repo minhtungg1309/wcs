@@ -417,7 +417,20 @@ const WarehouseMap: React.FC<WarehouseMapProps> = ({ floorPlan = false, onPickCe
         if (isSelected) bgColor = 'rgba(7, 110, 184, 0.4)';
         if (floorPlan && hasAreaPos && !bgColor) bgColor = 'rgba(7, 110, 184, 0.15)';
 
-        if (activeTab === 'region') {
+        if (floorPlan) {
+          const areaId = cellToAreaMap.get(key);
+          const area = areaId ? areaMap.get(areaId) : null;
+          if (nodeConfig) {
+            cellAreaType = nodeConfig.areaType || area?.areaType;
+            if (isSelected && activeTab === 'position') {
+              imgName = getSelectedTileName(posDirections, cellAreaType);
+            } else {
+              imgName = nodeConfig.imgName || getSelectedTileName(nodeConfig.directions, cellAreaType);
+            }
+          } else if (isSelected && activeTab === 'position') {
+            imgName = getSelectedTileName(posDirections, area?.areaType);
+          }
+        } else if (activeTab === 'region') {
           if (hasFloorPos && !bgColor) bgColor = 'rgba(7, 110, 184, 0.15)';
           if (hasFloorPos || isSelected) imgName = 'node.svg';
         } else if (activeTab === 'area') {
@@ -653,11 +666,8 @@ const WarehouseMap: React.FC<WarehouseMapProps> = ({ floorPlan = false, onPickCe
     const regionId = cellToRegionMap.get(cellKey);
 
     if (floorPlan && activeTab === 'area' && (!editingId || (areaId && areaId !== editingId))) {
-      selectionStateRef.current.isSelecting = false;
-      if (areaId) setEditingId(areaId);
-      return;
-    }
-    if (activeTab === 'area' && areaId && areaId !== editingId) {
+      // Allow free cell/box selection on WCS floorPlan area tab
+    } else if (activeTab === 'area' && areaId && areaId !== editingId) {
       const area = areaMap.get(areaId);
       if (area) {
         setEditingId(areaId);
@@ -698,6 +708,7 @@ const WarehouseMap: React.FC<WarehouseMapProps> = ({ floorPlan = false, onPickCe
 
     const isStartCellSelected = selectedCells.has(cellKey);
     (selectionStateRef.current as any).selectionMode = isStartCellSelected ? 'unselect' : 'select';
+    (selectionStateRef.current as any).multiKey = e.shiftKey || e.ctrlKey || e.metaKey;
     if (!(selectionStateRef.current as any).initialSelected) {
       (selectionStateRef.current as any).initialSelected = new Set(selectedCells);
     }
@@ -768,7 +779,11 @@ const WarehouseMap: React.FC<WarehouseMapProps> = ({ floorPlan = false, onPickCe
     const startC = isClick ? Math.floor(state.startX / CELL_SIZE) : Math.floor(Math.min(state.startX, endX) / CELL_SIZE);
     const endC = isClick ? Math.floor(state.startX / CELL_SIZE) : Math.floor(Math.max(state.startX, endX) / CELL_SIZE);
 
-    const newSelected = new Set<string>(state.initialSelected);
+    const isFreeSelect = floorPlan && (latest.activeTab === 'position' || latest.activeTab === 'area');
+    const newSelected =
+      isFreeSelect && !state.multiKey
+        ? new Set<string>()
+        : new Set<string>(state.initialSelected);
     const finalStartR = Math.max(0, startR);
     const finalEndR = Math.min(latest.rows - 1, endR);
     const finalStartC = Math.max(0, startC);
@@ -776,8 +791,8 @@ const WarehouseMap: React.FC<WarehouseMapProps> = ({ floorPlan = false, onPickCe
     const takenCells = latest.getTakenCells(latest.activeTab, latest.editingId || undefined);
     let lockedAreaId: string | undefined | null = null;
     let lockedDirections: string | null = null;
-    // khóa hướng đi nêu không giống đường đi
-    if (latest.activeTab === 'position' && state.initialSelected.size > 0) {
+    // khóa hướng đi nêu không giống đường đi (chỉ áp dụng cho chế độ WMS cũ, không khóa ở floorPlan WCS)
+    if (latest.activeTab === 'position' && !floorPlan && state.initialSelected.size > 0) {
       const floorPrefix = `map_${latest.currentMapScopeId}:`;
       const firstKey = Array.from(state.initialSelected)[0] as string;
       lockedAreaId = latest.cellToAreaMap.get(firstKey);
@@ -792,22 +807,29 @@ const WarehouseMap: React.FC<WarehouseMapProps> = ({ floorPlan = false, onPickCe
           if (!(allowUnassignedAreaCells && !owner) && (!state.startFloorId || owner !== state.startFloorId)) continue;
         }
         if (latest.activeTab === 'position') {
-          if (!latest.regionNodes.has(key)) continue;
-          const cellAreaId = latest.cellToAreaMap.get(key);
-          const cellNode = latest.nodeMap.get(key);
-          const cellDirs = cellNode ? JSON.stringify(cellNode.directions) : null;
+          if (!floorPlan) {
+            if (!latest.regionNodes.has(key)) continue;
+            const cellAreaId = latest.cellToAreaMap.get(key);
+            const cellNode = latest.nodeMap.get(key);
+            const cellDirs = cellNode ? JSON.stringify(cellNode.directions) : null;
 
-          if (state.selectionMode === 'select') { // ... Kiểm tra ràng buộc hướng đi, khu vực, trùng lặp ô ...
-            if (lockedAreaId === null) lockedAreaId = cellAreaId;
-            else if (cellAreaId !== lockedAreaId) continue;
+            if (state.selectionMode === 'select') { // ... Kiểm tra ràng buộc hướng đi, khu vực, trùng lặp ô ...
+              if (lockedAreaId === null) lockedAreaId = cellAreaId;
+              else if (cellAreaId !== lockedAreaId) continue;
 
-            if (lockedDirections === null) lockedDirections = cellDirs;
-            else if (cellDirs !== lockedDirections) continue;
+              if (lockedDirections === null) lockedDirections = cellDirs;
+              else if (cellDirs !== lockedDirections) continue;
+            }
           }
         }
-        if (state.selectionMode === 'select' && latest.activeTab !== 'position' && takenCells.has(key)) continue;
-        if (state.selectionMode === 'select') newSelected.add(key); // Thêm vào danh sách chọn
-        else newSelected.delete(key);// Bỏ khỏi danh sách chọn
+        if (state.selectionMode === 'select' && !isFreeSelect && latest.activeTab !== 'position' && takenCells.has(key)) continue;
+        if (isFreeSelect && !state.multiKey) {
+          newSelected.add(key);
+        } else if (state.selectionMode === 'select') {
+          newSelected.add(key); // Thêm vào danh sách chọn
+        } else {
+          newSelected.delete(key);// Bỏ khỏi danh sách chọn
+        }
       }
     }
     latest.setSelectedCells(newSelected);
@@ -932,8 +954,41 @@ const WarehouseMap: React.FC<WarehouseMapProps> = ({ floorPlan = false, onPickCe
               );
             })}
 
+            {/* Hover tooltip cho chế độ WCS floorPlan (cả khi chỉnh sửa và chỉ xem) */}
+            {floorPlan && hoveredCell && !selectionStateRef.current.isSelecting && (() => {
+              const nodeConfig = nodeMap.get(hoveredCell) as any;
+              const [cellRow, cellCol] = hoveredCell.split(',').map(Number);
+              const cellScreenTop = screenRow(cellRow) * CELL_SIZE;
+              const cellCenterX = cellCol * CELL_SIZE + CELL_SIZE / 2;
+              const showBelow = cellScreenTop < 60;
+              return (
+                <div
+                  className="absolute pointer-events-none bg-[#0f172a]/95 text-white px-2.5 py-1.5 rounded-md shadow-lg z-40 text-[11px] leading-snug whitespace-nowrap"
+                  style={{
+                    left: cellCenterX,
+                    top: showBelow ? cellScreenTop + CELL_SIZE + 6 : cellScreenTop - 6,
+                    transform: showBelow ? 'translateX(-50%)' : 'translate(-50%, -100%)',
+                  }}
+                >
+                  <div className="font-semibold text-[#7dd3fc]">
+                    {getColName(cellCol)}{cellRow + 1}
+                    {nodeConfig?.code ? ` · ${nodeConfig.code}` : ' · Ô trống'}
+                  </div>
+                  {nodeConfig?.pointType && (
+                    <div className="text-gray-200">Loại: {nodeConfig.pointType}</div>
+                  )}
+                  {nodeConfig?.wcs?.station?.code && (
+                    <div className="text-amber-300">Trạm: {nodeConfig.wcs.station.code} ({nodeConfig.wcs.station.station_type})</div>
+                  )}
+                  {nodeConfig?.wcs?.binding?.location_code && (
+                    <div className="text-emerald-300">Vị trí: {nodeConfig.wcs.binding.location_code} [{nodeConfig.wcs.binding.location_type}]</div>
+                  )}
+                </div>
+              );
+            })()}
+
             {/* Hover hiển thị tên khu vực chứa hàng và chi tiết vị trí */}
-            {readOnly && hoveredArea?.code?.trim() && !selectionStateRef.current.isSelecting && (() => {
+            {!floorPlan && readOnly && hoveredArea?.code?.trim() && !selectionStateRef.current.isSelecting && (() => {
 
               const nodeConfig = hoveredCell ? nodeMap.get(hoveredCell) : null;
               const location = allLocations?.find(loc => {

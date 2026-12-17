@@ -8,50 +8,34 @@ import { Space, ConfigProvider } from "antd";
 import SeachComponent from "@/components/ui/SeachComponent";
 import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
-import { deleteWarehouse } from "../warehouseAcction";
+import { deleteWcsSite } from "../wcsActions";
+import type { WcsSite } from "@/types/wcs";
 import ModalConfirmDelete from "@/components/ui/ModalConfirmDelete";
 import { useNotify } from "@/hook/notification/NotificationProvider";
 
 const ModalAddWarehouse = dynamic(() => import("./ModalAddWarehouse"), { ssr: false });
 
 interface WorkflowTableProps {
-    raw?: any[];
+    raw?: WcsSite[];
 }
 
 export default function WorkflowTable({ raw = [] }: WorkflowTableProps) {
     const notify = useNotify();
     const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
     const [searchText, setSearchText] = useState("");
-    const [selectedWarehouseType, setSelectedWarehouseType] = useState<string | null>(null);
     const [isModalOpen, setIsModalOpen] = useState(false);
-    const [selectedRow, setSelectedRow] = useState<any>(null);
+    const [selectedRow, setSelectedRow] = useState<WcsSite | null>(null);
 
     const router = useRouter();
 
     const filteredData = useMemo(() => {
-        let result = raw;
         const q = searchText.trim().toLowerCase();
-        if (q) {
-            result = result.filter((item: any) =>
-                (item.name || "").toLowerCase().includes(q) ||
-                (item.code || "").toLowerCase().includes(q)
-            );
-        }
-        if (selectedWarehouseType) {
-            result = result.filter((item: any) => {
-                const rawType = (item.warehouse_type || item.type || "").toUpperCase();
-                const isManual = rawType === "MANUAL" || rawType.includes("THỦ CÔNG") || (item.name || "").toLowerCase().includes("thủ công");
-                if (selectedWarehouseType === "MANUAL") {
-                    return isManual;
-                }
-                if (selectedWarehouseType === "AUTOMATED") {
-                    return !isManual;
-                }
-                return true;
-            });
-        }
-        return result;
-    }, [raw, searchText, selectedWarehouseType]);
+        if (!q) return raw;
+        return raw.filter((item) =>
+            (item.name || "").toLowerCase().includes(q) ||
+            (item.site_code || "").toLowerCase().includes(q)
+        );
+    }, [raw, searchText]);
 
     const onSelectChange = (newSelectedRowKeys: React.Key[]) => {
         setSelectedRowKeys(newSelectedRowKeys);
@@ -102,9 +86,7 @@ export default function WorkflowTable({ raw = [] }: WorkflowTableProps) {
     };
 
     const closeConfirmModal = () => {
-        if (confirmModal.onCancel) {
-            confirmModal.onCancel();
-        }
+        if (confirmModal.onCancel) confirmModal.onCancel();
         setConfirmModal((prev) => ({ ...prev, open: false }));
     };
 
@@ -114,19 +96,18 @@ export default function WorkflowTable({ raw = [] }: WorkflowTableProps) {
         setConfirmModal((prev) => ({ ...prev, loading: false }));
     };
 
-    const handleDelete = (record: any) => {
-        const name = record.name || "kho này";
-
+    const handleDelete = (record: WcsSite) => {
+        const name = record.name || record.site_code || "kho này";
         openConfirmModal(
-            "Thông báo",
+            "Xác nhận xóa kho WCS",
             `Bạn có chắc chắn muốn xóa ${name} không?`,
             async () => {
                 try {
-                    const res: any = await deleteWarehouse(record.id);
-                    if (res && res.error) {
+                    const res = await deleteWcsSite(record.id);
+                    if (!res.ok) {
                         notify.error(res.error);
                     } else {
-                        notify.success(`Đã xóa kho ${record.name} thành công`);
+                        notify.success(`Đã xóa kho ${name} thành công`);
                         setSelectedRowKeys((prev) => prev.filter((key) => key !== record.id));
                         router.refresh();
                     }
@@ -143,14 +124,14 @@ export default function WorkflowTable({ raw = [] }: WorkflowTableProps) {
         if (selectedRowKeys.length === 0) return;
 
         openConfirmModal(
-            "Thông báo",
+            "Xác nhận xóa nhiều kho",
             `Bạn có chắc chắn muốn xóa ${selectedRowKeys.length} kho đã chọn không?`,
             async () => {
                 try {
-                    const deletePromises = selectedRowKeys.map((id) => deleteWarehouse(id.toString()));
-                    const results = await Promise.all(deletePromises);
-
-                    const errors = results.filter((res: any) => res?.error);
+                    const results = await Promise.all(
+                        selectedRowKeys.map((id) => deleteWcsSite(id.toString()))
+                    );
+                    const errors = results.filter((res) => !res.ok);
                     if (errors.length > 0) {
                         notify.error(`Có lỗi xảy ra khi xóa ${errors.length} kho`);
                     } else {
@@ -185,7 +166,7 @@ export default function WorkflowTable({ raw = [] }: WorkflowTableProps) {
             <div className="flex justify-between items-start shrink-0">
                 <div className="min-w-0 flex-1 mr-2">
                     <h2 className="text-[#373838] font-roboto font-medium leading-none tracking-normal lg:text-[16px] text-[14px] truncate">
-                        Quản lý kho
+                        Quản lý kho & Bản đồ WCS
                     </h2>
                     <p className="text-[#5F5D5D] !leading-none font-roboto font-regular leading-normal tracking-normal mt-[8px] lg:text-[14px] text-[12px] truncate">
                         Đã chọn: {selectedRowKeys.length} mục
@@ -199,12 +180,6 @@ export default function WorkflowTable({ raw = [] }: WorkflowTableProps) {
                                 hoverBorderColor: "#DADBDD",
                                 activeBorderColor: "#DADBDD",
                                 activeShadow: "none",
-                                borderRadius: 8,
-                            },
-                            Select: {
-                                colorBorder: "#DADBDD",
-                                hoverBorderColor: "#DADBDD",
-                                activeBorderColor: "#DADBDD",
                                 borderRadius: 8,
                             },
                         },
@@ -221,15 +196,17 @@ export default function WorkflowTable({ raw = [] }: WorkflowTableProps) {
                             width={40}
                             height={40}
                             onClick={handleBatchDelete}
-                            className={`cursor-pointer hover:opacity-80 transition-opacity ${selectedRowKeys.length === 0 ? "opacity-50 cursor-not-allowed pointer-events-none" : ""
-                                }`}
+                            className={`cursor-pointer hover:opacity-80 transition-opacity ${selectedRowKeys.length === 0 ? "opacity-50 cursor-not-allowed pointer-events-none" : ""}`}
                         />
                         <Image
                             src="/icon.svg/create.svg"
                             alt="Thêm"
                             width={40}
                             height={40}
-                            onClick={showModal}
+                            onClick={() => {
+                                setSelectedRow(null);
+                                showModal();
+                            }}
                             className="cursor-pointer hover:opacity-80 transition-opacity"
                         />
                     </Space>
@@ -242,12 +219,11 @@ export default function WorkflowTable({ raw = [] }: WorkflowTableProps) {
                     rowSelection={{
                         selectedRowKeys,
                         onChange: onSelectChange,
-                        columnWidth: 46
+                        columnWidth: 46,
                     }}
                     columns={columns as any}
                     dataTable={filteredData}
                     keyIndex="id"
-
                 />
             </div>
 

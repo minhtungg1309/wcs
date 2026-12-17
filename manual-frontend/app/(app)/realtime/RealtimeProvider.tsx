@@ -71,7 +71,10 @@ export const RealtimeProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     let disposed = false;
     let authenticationFailed = false;
     let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
-    let baseUrl = process.env.NEXT_PUBLIC_WEBSOCKET_URL || 'http://127.0.0.1:8888';
+    let baseUrl = (process.env.NEXT_PUBLIC_WEBSOCKET_URL || '').trim();
+    if (!baseUrl) {
+      return;
+    }
     if (typeof window !== 'undefined') {
       try {
         const parsed = new URL(baseUrl);

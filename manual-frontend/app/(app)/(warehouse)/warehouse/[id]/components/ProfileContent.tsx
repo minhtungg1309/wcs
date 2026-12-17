@@ -1,1741 +1,2323 @@
 "use client";
+
 import React, { useState, useMemo, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Button, Collapse, Segmented, Switch, Checkbox, ConfigProvider, Select, InputNumber, Input } from "antd";
+import {
+  Button,
+  Collapse,
+  Segmented,
+  Switch,
+  ConfigProvider,
+  Select,
+  Input,
+  Tag,
+  Tooltip,
+  Alert,
+  Space,
+} from "antd";
 import BaseModal from "@/components/ui/BaseModal";
 import ModalConfirmDelete from "@/components/ui/ModalConfirmDelete";
 import ModalActionButtons from "@/components/ui/ModalActionButtons";
-import { DownOutlined, UpOutlined, PlusCircleFilled, PlusOutlined, EditOutlined, DeleteOutlined, ArrowLeftOutlined, AppstoreOutlined } from "@ant-design/icons";
+import {
+  DownOutlined,
+  PlusOutlined,
+  ArrowLeftOutlined,
+  CheckCircleOutlined,
+  CloudUploadOutlined,
+  ThunderboltOutlined,
+  ExportOutlined,
+  DeleteOutlined,
+  LinkOutlined,
+  CopyOutlined,
+} from "@ant-design/icons";
 import CustomInput from "@/components/ui/CustomInput";
 import CustomSelect from "@/components/ui/CustomSelect";
 import { OverlayScrollbarsComponent } from "overlayscrollbars-react";
 import LoadingComponent from "@/components/ui/LoadingComponent";
-import { serializeNodeDirections } from './node-config';
-import { projectRow, validateMapLayout } from './map-coordinates';
 import WarehouseMap from "./WarehouseMap";
+import ElevationPreviewMap from "./ElevationPreviewMap";
 import { WarehouseConfigProvider, useWarehouseConfig } from "./WarehouseContext";
 import {
-    IMPORT_DIRECTION_OPTIONS,
-    type TabKey, type WarehouseModule, type ModuleRegionConfig, type AreaConfig, type DirectionFlags,
+  getSelectedTileName,
+  type DirectionFlags,
+  type TabKey,
 } from "./warehouse-types";
-import { getSelectedTileName } from "./warehouse-types";
 import { useNotify } from "@/hook/notification/NotificationProvider";
-import { saveElevationGrid, saveTowerMap, saveTowerMapZones, saveTowerNode, updateWarehouse } from "../../warehouseAcction";
 import ModalThemeProvider from "@/components/ui/ModalThemeProvider";
 import {
-    buildStandingTowerCells,
-    getWarehouseConfigTabs,
-    getMapEditingTab,
-    validateManualZones,
-} from "./manual-warehouse-config";
+  createWcsDraftMapVersion,
+  validateWcsMapVersion,
+  publishWcsMapVersion,
+  seedWcsTowerM1,
+  upsertWcsArea,
+  upsertWcsSubMap,
+  deleteWcsSubMap,
+  saveWcsSubMapLayout,
+  upsertWcsTopologyLink,
+  deleteWcsTopologyLink,
+  exportWcsLocations,
+} from "../../wcsActions";
+import type {
+  WcsBindingType,
+  WcsCoordinateSystem,
+  WcsExportLocationsResult,
+  WcsLocationType,
+  WcsSubMap,
+  WcsValidationReport,
+} from "@/types/wcs";
+import {
+  BINDING_TYPE_OPTIONS,
+  buildSubMapCanvasNodes,
+  buildZonesFromCanvasNodes,
+  cloneSubMapLayout,
+  getSubMapGridSpec,
+  LOCATION_TYPE_OPTIONS,
+  POINT_TYPE_OPTIONS,
+  pointTypeToAreaType,
+  serializeSubMapLayout,
+  STATION_TYPE_OPTIONS,
+  ZONE_TYPE_PRESETS,
+  type WcsFloorZone,
+} from "./wcs-map-adapter";
 
-/* ============================
-   Tab Segment labels
-   ============================ */
-// Menu cấu hình & Sidebar
-//Là thành phần bao bọc bên ngoài và là thanh Sidebar bên trái để người dùng tương tác, nhập liệu
-// File này bọc toàn bộ ứng dụng bằng <WarehouseConfigProvider> ở cuối file.
-
-const ZONE_TYPE_MAP: Record<string, string> = {
-    'STORAGE': 'storage',
-    'WAITING': 'waiting',
-    'CHARGING': 'charging',
-    'INBOUND': 'inbound',
-    'OUTBOUND': 'outbound',
-    'MOVING': 'moving',
-    'BUFFER': 'buffer',
-    'LIFTER': 'lifter'
-};
-
-/* ============================
-   Collapse styling shared
-   ============================ */
 const collapseStyles = {
-    header: {
-        height: 40,
-        display: "flex",
-        alignItems: "center",
-        background: "#ffffff",
-        fontSize: "14px",
-        fontWeight: 400,
-        borderRadius: 0,
-        borderWidth: 0,
-        borderStyle: "none",
-    },
-    body: {
-        padding: 0,
-        borderRadius: 0,
-        borderWidth: 0,
-        borderStyle: "none",
-    },
+  header: {
+    height: 40,
+    display: "flex",
+    alignItems: "center",
+    background: "#ffffff",
+    fontSize: "14px",
+    fontWeight: 400,
+    borderRadius: 0,
+    borderWidth: 0,
+    borderStyle: "none",
+  },
+  body: {
+    padding: 0,
+    borderRadius: 0,
+    borderWidth: 0,
+    borderStyle: "none",
+  },
 };
 
-const CustomNumberInput = ({
-    value,
-    onChange,
-    onBelowMin,
-    placeholder,
-    className,
-    disabled,
-    step = 1,
-    min,
-    max,
-    isError = false,
-}: {
-    value?: any;
-    onChange?: (val: string) => void;
-    onBelowMin?: (min: number) => void;
-    placeholder?: string;
-    className?: string;
-    disabled?: boolean;
-    step?: number;
-    min?: number;
-    max?: number;
-    isError?: boolean;
-}) => {
-    const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-        const val = e.target.value;
-        if (val === "" || /^-?[0-9]*$/.test(val)) {
-            onChange?.(val);
-        }
-    };
+const COORD_SYSTEM_OPTIONS: { value: WcsCoordinateSystem; label: string }[] = [
+  { value: "GRID_MM", label: "GRID_MM (Lưới tọa độ mm)" },
+  { value: "CONTINUOUS_MM", label: "CONTINUOUS_MM (Liên tục mm)" },
+  { value: "SLOT_ADDRESS", label: "SLOT_ADDRESS (Địa chỉ ô trực tiếp)" },
+  { value: "LINEAR_1D", label: "LINEAR_1D (Tuyến tính 1D)" },
+];
 
-    const handleIncrease = () => {
-        if (disabled) return;
-        const current = parseInt(String(value), 10) || 0;
-        const next = current + (step || 1);
-        if (max !== undefined && next > max) return;
-        onChange?.(String(next));
-    };
+const LINK_TYPE_OPTIONS = [
+  { value: "VERTICAL_ELEVATOR", label: "Thang nâng dọc (VERTICAL_ELEVATOR)" },
+  { value: "CONVEYOR_BRIDGE", label: "Cầu băng tải (CONVEYOR_BRIDGE)" },
+  { value: "AREA_GATE", label: "Cổng nối khu vực (AREA_GATE)" },
+  { value: "RAMP", label: "Dốc nối tầng (RAMP)" },
+];
 
-    const handleDecrease = () => {
-        if (disabled) return;
-        const current = parseInt(String(value), 10) || 0;
-        const next = current - (step || 1);
-        if (min === undefined || next >= min) {
-            onChange?.(String(next));
-        } else if (current > min) {
-            onChange?.(String(min));
-        } else {
-            onBelowMin?.(min);
-        }
-    };
+const genZoneId = () => `zone_${Math.random().toString(36).slice(2, 9)}`;
 
-    const handleNumberKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-        if (
-            e.ctrlKey ||
-            e.metaKey ||
-            ["Backspace", "Delete", "Tab", "Escape", "Enter", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)
-        ) {
-            if (e.key === "ArrowUp") {
-                e.preventDefault();
-                handleIncrease();
-            } else if (e.key === "ArrowDown") {
-                e.preventDefault();
-                handleDecrease();
-            }
-            return;
-        }
-        if (!/^[0-9]$/.test(e.key) && !(e.key === "-" && (min === undefined || min < 0))) {
-            e.preventDefault();
-        }
-    };
+function ProfileInner({ id }: { id: string }) {
+  const notify = useNotify();
+  const router = useRouter();
+  const searchParams = useSearchParams();
 
-    return (
-        <div
-            className={`flex w-full rounded-md border ${isError
-                ? "!border-red-500 hover:!border-red-500 focus-within:!border-red-500"
-                : "border-[#d9d9d9] hover:border-[#d9d9d9] focus-within:border-[#d9d9d9]"
-                } transition-all overflow-hidden ${disabled ? "bg-[#f5f5f5] cursor-not-allowed" : "bg-white"} ${className || "h-[35px]"}`}
-        >
-            <Input
-                value={value ?? ""}
-                onChange={handleInputChange}
-                onKeyDown={(e) => handleNumberKeyDown(e)}
-                variant="borderless"
-                placeholder={placeholder}
-                disabled={disabled}
-                className="w-full h-full px-2 shadow-none focus:shadow-none focus:border-none bg-transparent text-[13px] text-[#545454] disabled:!text-[#54545499] [&.ant-input-disabled]:!text-[#54545499] [&.ant-input-disabled]:!bg-transparent [&.ant-input-disabled]:!cursor-not-allowed [&::placeholder]:!text-[#54545499]"
-            />
-            <div className={`flex flex-col border-l ${isError ? "border-red-500" : "border-[#d9d9d9]"} w-[22px] shrink-0`}>
-                <div
-                    className={`flex-1 flex items-center justify-center min-h-0 overflow-hidden border-b border-[#d9d9d9] ${disabled ? "cursor-not-allowed opacity-50" : "hover:bg-gray-100 cursor-pointer"} transition-colors`}
-                    onClick={handleIncrease}
-                >
-                    <img src="/icon.svg/up.svg" alt="Tăng" className="w-[7px] h-[7px] shrink-0 opacity-70 select-none" />
-                </div>
-                <div
-                    className={`flex-1 flex items-center justify-center min-h-0 overflow-hidden ${disabled ? "cursor-not-allowed opacity-50" : "hover:bg-gray-100 cursor-pointer"} transition-colors`}
-                    onClick={handleDecrease}
-                >
-                    <img src="/icon.svg/down.svg" alt="Giảm" className="w-[7px] h-[7px] shrink-0 opacity-70 select-none" />
-                </div>
-            </div>
-        </div>
-    );
-};
+  const {
+    wcsSite,
+    wcsVersions,
+    currentVersionId,
+    setCurrentVersionId,
+    wcsSnapshot,
+    wcsAreas,
+    wcsSubMaps,
+    currentSubMap,
+    isDraftVersion,
+    hasLayoutDirty,
+    setHasLayoutDirty,
+    setCanvasNodes,
+    nodes: savedNodes,
+    activeTab,
+    setActiveTab,
+    selectedCells,
+    setSelectedCells,
+    editingId,
+    setEditingId,
+    setInitialEditingKeys,
+    currentMapScopeId,
+    setCurrentMapScopeId,
+    posDirections,
+    setPosDirections,
+    discardUnsaved,
+    warehouseName,
+    isLoading,
+    refreshGlobal,
+    refreshFloor,
+  } = useWarehouseConfig();
 
-/* ============================
-   Main layout (inner, uses context)// nhận các sự kiện từ map
-   ============================ */
-function ProfileInner({
-    id,
-    initialModuleId,
-    viewMode,
-    onViewModeChange,
-}: {
-    id: string;
-    initialModuleId?: string | null;
-    viewMode?: 'tower' | 'floor';
-    onViewModeChange?: (view: 'tower' | 'floor') => void;
-}) {
-    const notify = useNotify();
-    const [gridRows, setGridRows] = useState<string | null>(null);
-    const [gridColumns, setGridColumns] = useState<string | null>(null);
-    const [savingGrid, setSavingGrid] = useState(false);
-    const [whCode, setWhCode] = useState("");
-    const [whName, setWhName] = useState("");
+  useEffect(() => {
+    if (activeTab !== "grid" && activeTab !== "area" && activeTab !== "position") {
+      setActiveTab("area");
+    }
+  }, [activeTab, setActiveTab]);
 
-    const [towerDrafts, setTowerDrafts] = useState<Record<string, { levels?: number; cols?: number; anchor?: string }>>({});
-    const [modulePositionOpenMap, setModulePositionOpenMap] = useState<Record<string, boolean>>({});
-    const [unlockedModuleIds, setUnlockedModuleIds] = useState<Set<string>>(new Set());
-    const [unlockedAreaIds, setUnlockedAreaIds] = useState<Set<string>>(new Set());
-    const [towerAreaRegionId, setTowerAreaRegionId] = useState<string | null>(null);
-    const [pickingTowerAnchor, setPickingTowerAnchor] = useState<string | null>(null);
-    const [confirmModal, setConfirmModal] = useState<{
-        open: boolean;
-        title: string;
-        content: string;
-        onConfirm: () => void;
-    }>({
-        open: false,
-        title: "",
-        content: "",
-        onConfirm: () => { },
+  const [isSaving, setIsSaving] = useState(false);
+  const [actionLoading, setActionLoading] = useState<string | null>(null);
+  const [canvasViewMode, setCanvasViewMode] = useState<"PLAN" | "ELEVATION">("PLAN");
+
+  // Modals (Copy Floor, Validation, Export, Confirm Delete)
+  const [copyModalVisible, setCopyModalVisible] = useState(false);
+  const [copyFromSubMapId, setCopyFromSubMapId] = useState<string>("");
+  const [validationModal, setValidationModal] = useState<{
+    open: boolean;
+    report: WcsValidationReport | null;
+  }>({ open: false, report: null });
+  const [exportModal, setExportModal] = useState<{
+    open: boolean;
+    result: WcsExportLocationsResult | null;
+  }>({ open: false, result: null });
+  const [confirmModal, setConfirmModal] = useState<{
+    open: boolean;
+    title: string;
+    content: string;
+    onConfirm: () => Promise<void> | void;
+    loading?: boolean;
+  }>({
+    open: false,
+    title: "",
+    content: "",
+    onConfirm: () => {},
+  });
+
+  // --- Tab 1 (grid = "Tầng"): Layer/Floor form ---
+  const [layerForm, setLayerForm] = useState<{
+    layerKind: "FLOOR" | "LEVEL";
+    code: string;
+    label: string;
+    floor_no: number;
+    rows: number;
+    cols: number;
+    cell_mm: number;
+    coordinate_system: WcsCoordinateSystem;
+  }>({
+    layerKind: "FLOOR",
+    code: "FLOOR-01",
+    label: "Mặt sàn",
+    floor_no: 1,
+    rows: 8,
+    cols: 12,
+    cell_mm: 1200,
+    coordinate_system: "GRID_MM",
+  });
+
+  const [linkForm, setLinkForm] = useState<{
+    from_station_id: string;
+    to_station_id: string;
+    link_type: string;
+    travel_cost_ms: number;
+    bidirectional: boolean;
+  }>({
+    from_station_id: "",
+    to_station_id: "",
+    link_type: "VERTICAL_ELEVATOR",
+    travel_cost_ms: 400,
+    bidirectional: true,
+  });
+
+  // --- Tab 2 (area = "Khu vực"): Named Zone cards (like manual-snoul) ---
+  const [floorZones, setFloorZones] = useState<WcsFloorZone[]>([]);
+  const [zoneCollapseKeys, setZoneCollapseKeys] = useState<string[]>([]);
+
+  // --- Tab 3 (position = "Vị trí"): Cell inspector ---
+  const [cellPointType, setCellPointType] = useState<string>("STORAGE");
+  const [cellCode, setCellCode] = useState<string>("");
+  const [cellHeading, setCellHeading] = useState<number>(0);
+  const [cellEnabled, setCellEnabled] = useState<boolean>(true);
+
+  const [hasStation, setHasStation] = useState<boolean>(false);
+  const [stationCode, setStationCode] = useState<string>("");
+  const [stationType, setStationType] = useState<string>("HANDOFF");
+  const [stationCarryMode, setStationCarryMode] = useState<string>("CARRY_LOAD");
+  const [stationCapacity, setStationCapacity] = useState<number>(1);
+
+  const [hasBinding, setHasBinding] = useState<boolean>(false);
+  const [bindingLocCode, setBindingLocCode] = useState<string>("");
+  const [bindingLocType, setBindingLocType] = useState<WcsLocationType>("STORAGE");
+  const [bindingType, setBindingType] = useState<WcsBindingType>("GRAPH_NODE");
+  const [bindingSlotRef, setBindingSlotRef] = useState<string>("");
+  const [bindingLaneCode, setBindingLaneCode] = useState<string>("");
+  const [bindingDepth, setBindingDepth] = useState<number>(1);
+  const [bindingMaxWeight, setBindingMaxWeight] = useState<string>("");
+  const [bindingStationCode, setBindingStationCode] = useState<string>("");
+  const [bindingDeviceAddr, setBindingDeviceAddr] = useState<string>("");
+
+  const displayWarehouseName =
+    warehouseName || wcsSite?.name || searchParams?.get("name") || "";
+  const isSingleSelect = selectedCells.size === 1;
+
+  const areaById = useMemo(() => {
+    const map = new Map<string, (typeof wcsAreas)[number]>();
+    wcsAreas.forEach((a) => map.set(a.id, a));
+    return map;
+  }, [wcsAreas]);
+
+  const isFloorLayer = (sm?: WcsSubMap | null): boolean => {
+    if (!sm) return false;
+    if (sm.attributes?.is_floor_layer === true) return true;
+    if (sm.attributes?.is_floor_layer === false) return false;
+    if (sm.code.toUpperCase().startsWith("FLOOR")) return true;
+    const area = areaById.get(sm.area_id);
+    return area?.area_type === "FREE_SPACE" && sm.floor_no === 1;
+  };
+
+  const currentIsFloorLayer = isFloorLayer(currentSubMap);
+
+  // Sync Layer form & Zone cards when switching active floor/submap or reloading snapshot
+  useEffect(() => {
+    if (!currentSubMap) {
+      setFloorZones([]);
+      setZoneCollapseKeys([]);
+      return;
+    }
+    const spec = getSubMapGridSpec(currentSubMap);
+    const isFloor = isFloorLayer(currentSubMap);
+    setLayerForm({
+      layerKind: isFloor ? "FLOOR" : "LEVEL",
+      code: currentSubMap.code,
+      label: String(currentSubMap.attributes?.label || currentSubMap.code),
+      floor_no: currentSubMap.floor_no,
+      rows: spec.rows,
+      cols: spec.cols,
+      cell_mm: spec.cellMM,
+      coordinate_system: currentSubMap.coordinate_system,
     });
-    const ctx = useWarehouseConfig();
-    const {
-        modules, regions, areas, nodes: savedNodes,
-        positionItems, addPositionItem, updatePositionItem, removePositionItem, discardUnsaved,
-        activeTab: selectedTab, setActiveTab, selectedCells,
-        updateModule, addModule, removeModule,
-        selectModuleRegion, updateRegion, saveRegionNodes,
-        addArea, updateArea, removeArea, saveAreaNodes,
-        upsertNodes, removeNodes, setSelectedCells,
-        editingId, setEditingId, initialEditingKeys, setInitialEditingKeys,
-        currentMapScopeId, clearModifiedFlags, setCurrentMapScopeId,
-        posDirections, setPosDirections, posName, setPosName, posQrCode, setPosQrCode,
-        zoneTypes, warehouses, mapScopes, restoreSnapshot,
-        floorsCount, modulesCount, warehouseName, isLoading, refreshGlobal, refreshFloor,
-        isManualWarehouse,
-        zonesToDelete, regionsToDelete, clearDeleteQueue,
-        allLocations, setAllLocations, allDevices
-    } = useWarehouseConfig();
-    const isElevation = ctx.mapView === 'ELEVATION';
-    const activeTab = getMapEditingTab(selectedTab, ctx.mapView);
-    const router = useRouter();
-    const searchParams = useSearchParams();
-    const [isSaving, setIsSaving] = useState(false);
-    const [nodeValue, setNodeValue] = useState('');
-    const [sideCode, setSideCode] = useState('');
-    const [levelNumber, setLevelNumber] = useState('');
+  }, [currentSubMap]);
 
-    useEffect(() => {
-        if (initialModuleId) {
-            selectModuleRegion(initialModuleId);
+  // Rebuild Zone list from snapshot nodes whenever floor changes or snapshot reloads
+  useEffect(() => {
+    if (!currentSubMap || !wcsSnapshot) {
+      setFloorZones([]);
+      return;
+    }
+    const built = buildSubMapCanvasNodes(wcsSnapshot, currentSubMap);
+    const zones = buildZonesFromCanvasNodes(currentSubMap.id, built.nodes);
+    setFloorZones(zones);
+    setEditingId(null);
+    setSelectedCells(new Set());
+  }, [currentSubMap, wcsSnapshot]);
+
+  // Helper: sync a zone's cells onto the 2D canvas immediately
+  const syncZoneToCanvas = (zone: WcsFloorZone, prevCells?: string[]) => {
+    if (!currentSubMap) return;
+    const prefix = `map_${currentSubMap.id}:`;
+    const { cellMM } = getSubMapGridSpec(currentSubMap);
+    const zMM = (Math.max(1, currentSubMap.floor_no) - 1) * 1000;
+    const newSet = new Set(zone.nodes);
+
+    setCanvasNodes((prev) => {
+      const next = { ...prev };
+      // Remove cells deselected from this zone
+      (prevCells || []).forEach((cell) => {
+        if (!newSet.has(cell)) {
+          const fullKey = `${prefix}${cell}`;
+          if (next[fullKey]?.wcs?.zone_id === zone.id || next[fullKey]?.zoneId === zone.id) {
+            delete next[fullKey];
+          }
         }
-    }, [initialModuleId, selectModuleRegion]);
-    useEffect(() => {
-        const cell = Array.from(selectedCells)[0];
-        const node = savedNodes[`map_${currentMapScopeId}:${cell}`];
-        setNodeValue(typeof node?.value === 'string' ? node.value : node?.value == null ? '' : JSON.stringify(node.value));
-        setSideCode(node?.side_code || '');
-        setLevelNumber(node?.level_number != null ? String(node.level_number) : '');
-    }, [selectedCells, savedNodes, currentMapScopeId]);
+      });
 
-    const displayWarehouseName = warehouseName || warehouses.find(w => w.id === id)?.name || searchParams?.get('name') || "";
+      // Upsert cells belonging to this zone
+      zone.nodes.forEach((cell) => {
+        const [r, c] = cell.split(",").map(Number);
+        const fullKey = `${prefix}${cell}`;
+        const existing = next[fullKey];
+        const code = existing?.code || `${currentSubMap.code}-R${r + 1}C${c + 1}`;
+        const dirs = existing?.directions || { up: false, right: false, down: false, left: false };
 
-    useEffect(() => {
-        const w = warehouses.find(item => item.id === id);
-        if (w) {
-            setWhCode(w.code || "");
-            setWhName(w.name || "");
-        } else if (warehouseName) {
-            setWhName(warehouseName);
-        }
-    }, [warehouses, id, warehouseName]);
+        const station = zone.stationType
+          ? existing?.wcs?.station || {
+              code: `ST-${code}`,
+              station_type: zone.stationType,
+              carry_mode: "CARRY_LOAD",
+              capacity: 1,
+            }
+          : null;
 
+        const binding = zone.locationType
+          ? existing?.wcs?.binding || {
+              location_code: code,
+              location_type: zone.locationType,
+              binding_type: zone.bindingType || "GRAPH_NODE",
+              physical_slot_ref: `${zone.code || zone.pointType}:${code}`,
+              station_code: station?.code,
+              depth_index: 1,
+            }
+          : null;
 
-
-    const { minRequiredRows, minRequiredCols } = useMemo(() => {
-        let maxR = -1;
-        let maxC = -1;
-        const collect = (keys: string[]) => {
-            keys.forEach(cell => {
-                const [r, c] = cell.split(',').map(Number);
-                if (!Number.isNaN(r) && r > maxR) maxR = r;
-                if (!Number.isNaN(c) && c > maxC) maxC = c;
-            });
+        next[fullKey] = {
+          key: fullKey,
+          regionId: currentSubMap.area_id,
+          nodeType: currentIsFloorLayer ? "FLOOR" : "TOWER",
+          pointType: zone.pointType,
+          name: binding?.location_code || code,
+          code,
+          qrCode: binding?.physical_slot_ref || "",
+          value: station?.code || "",
+          areaType: zone.areaType,
+          directions: dirs,
+          imgName: getSelectedTileName(dirs, zone.areaType),
+          isNew: false,
+          cellKeys: [cell],
+          nodeId: existing?.nodeId,
+          zoneId: zone.id,
+          x: (currentSubMap.origin_x_mm || 0) + c * cellMM,
+          y: (currentSubMap.origin_y_mm || 0) + r * cellMM,
+          z: zMM,
+          wcs: {
+            point_type: zone.pointType,
+            heading_deg: existing?.wcs?.heading_deg ?? 0,
+            is_enabled: existing?.wcs?.is_enabled ?? true,
+            zone_id: zone.id,
+            zone_code: zone.code,
+            zone_name: zone.name,
+            station,
+            binding,
+          },
         };
-        regions.forEach(r => collect(r.nodes || []));
-        areas.forEach(a => collect(a.nodes || []));
-        Object.keys(savedNodes).forEach(k => {
-            const coord = k.split(':')[1];
-            if (coord) collect([coord]);
-        });
-        return {
-            minRequiredRows: Math.max(1, maxR + 1),
-            minRequiredCols: Math.max(1, maxC + 1),
-        };
-    }, [regions, areas, savedNodes]);
+      });
+      return next;
+    });
+    setHasLayoutDirty(true);
+  };
 
-    const manualModuleCount = modules.length;
-    const showMap = activeTab !== "module";
-    useEffect(() => {
-        if (isElevation && selectedTab === 'region') setActiveTab('module');
-    }, [isElevation, selectedTab, setActiveTab]);
-    //Đoạn code kiểm tra trạng thái chọn trên Sidebar để ẩn/hiển thị form nhập code và đổi
-    const isSingleSelect = selectedCells.size === 1;
-    const isMultiSelect = selectedCells.size > 1;
+  // Real-time sync when dragging/selecting cells on the map in "Khu vực" tab (exact manual-snoul pattern!)
+  useEffect(() => {
+    if (activeTab !== "area" || !editingId || !isDraftVersion) return;
+    const currentKeys = Array.from(selectedCells);
+    const targetZone = floorZones.find((z) => z.id === editingId);
+    if (!targetZone) return;
 
-    // Lọc dữ liệu khi chọn và tầng và hiển thị bên sidebar
-    const filteredRegions = useMemo(() => regions.filter(f => f.mapScopeId === currentMapScopeId), [regions, currentMapScopeId]);
-    const regionIds = useMemo(() => filteredRegions.map(f => f.id), [filteredRegions]);
-    const areaRegionIds = useMemo(() => new Set(
-        towerAreaRegionId
-            ? filteredRegions.filter(region => region.nodes.length > 0 && region.id === towerAreaRegionId).map(region => region.id)
-            : [],
-    ), [filteredRegions, towerAreaRegionId]);
-    const filteredAreas = activeTab === 'area'
-        ? (towerAreaRegionId
-            ? areas.filter(area => area.regionId === towerAreaRegionId)
-            : areas.filter(area => area.zoneScope === 'FLOOR' || !area.regionId))
-        : areas;
-    const filteredPositionItems = useMemo(() => positionItems.filter(p => regionIds.includes(p.regionId)), [positionItems, regionIds]);
+    const isChanged =
+      targetZone.nodes.length !== currentKeys.length ||
+      targetZone.nodes.some((k, i) => k !== currentKeys[i]);
+    if (!isChanged) return;
 
-    // Copy Modal state
+    const prevNodes = targetZone.nodes;
+    const updatedZone: WcsFloorZone = { ...targetZone, nodes: currentKeys };
+    setFloorZones((prev) => prev.map((z) => (z.id === editingId ? updatedZone : z)));
+    syncZoneToCanvas(updatedZone, prevNodes);
+  }, [selectedCells, editingId, activeTab, isDraftVersion]);
 
+  // Sync cell inspector in "Vị trí" tab
+  useEffect(() => {
+    if (activeTab !== "position" || selectedCells.size === 0 || !currentMapScopeId) {
+      if (activeTab === "position" && selectedCells.size === 0) {
+        setCellCode("");
+        setPosDirections({ up: false, right: false, down: false, left: false });
+        setHasStation(false);
+        setHasBinding(false);
+      }
+      return;
+    }
 
+    const firstCell = Array.from(selectedCells)[0];
+    const cfg = savedNodes[`map_${currentMapScopeId}:${firstCell}`];
+    if (cfg) {
+      setCellPointType(cfg.wcs?.point_type || cfg.pointType || "ROUTE");
+      setCellCode(cfg.code || "");
+      setCellHeading(cfg.wcs?.heading_deg ?? 0);
+      setCellEnabled(cfg.wcs?.is_enabled ?? true);
+      setPosDirections(
+        cfg.directions || { up: false, right: false, down: false, left: false },
+      );
 
-    /**
-     * Chuyển đổi trạng thái chỉnh sửa sang một item khác (Tầng/Khu vực)
-     * Đồng thời tự động lưu lại nháp những thay đổi của item đang sửa hiện tại
-     */
-    const handleEdit = (id: string, initialNodes: string[]) => {
-        // Commit current session before switching
-        if (editingId && editingId !== id) {
-            if (activeTab === 'region') saveRegionNodes(editingId, Array.from(selectedCells));
-            else if (activeTab === 'area') saveAreaNodes(editingId, Array.from(selectedCells));
-        }
+      if (cfg.wcs?.station) {
+        setHasStation(true);
+        setStationCode(cfg.wcs.station.code);
+        setStationType(cfg.wcs.station.station_type);
+        setStationCarryMode(cfg.wcs.station.carry_mode || "CARRY_LOAD");
+        setStationCapacity(cfg.wcs.station.capacity || 1);
+      } else {
+        setHasStation(false);
+        setStationCode("");
+        setStationType("HANDOFF");
+        setStationCarryMode("CARRY_LOAD");
+        setStationCapacity(1);
+      }
 
-        setEditingId(id);
-        setSelectedCells(new Set(initialNodes));
-        setInitialEditingKeys(new Set(initialNodes));
-        if (activeTab === 'area') setAreaKeys([id]);
-    };
+      if (cfg.wcs?.binding) {
+        setHasBinding(true);
+        setBindingLocCode(cfg.wcs.binding.location_code);
+        setBindingLocType(cfg.wcs.binding.location_type);
+        setBindingType(cfg.wcs.binding.binding_type);
+        setBindingSlotRef(cfg.wcs.binding.physical_slot_ref);
+        setBindingLaneCode(cfg.wcs.binding.lane_code || "");
+        setBindingDepth(cfg.wcs.binding.depth_index || 1);
+        setBindingMaxWeight(
+          cfg.wcs.binding.max_weight_kg != null
+            ? String(cfg.wcs.binding.max_weight_kg)
+            : "",
+        );
+        setBindingStationCode(cfg.wcs.binding.station_code || "");
+        setBindingDeviceAddr(
+          cfg.wcs.binding.device_address
+            ? JSON.stringify(cfg.wcs.binding.device_address)
+            : "",
+        );
+      } else {
+        setHasBinding(false);
+        setBindingLocCode("");
+        setBindingLocType(currentIsFloorLayer ? "FLOOR" : "STORAGE");
+        setBindingType("GRAPH_NODE");
+        setBindingSlotRef("");
+        setBindingLaneCode("");
+        setBindingDepth(1);
+        setBindingMaxWeight("");
+        setBindingStationCode("");
+        setBindingDeviceAddr("");
+      }
+    } else {
+      const [r, c] = firstCell.split(",").map(Number);
+      const prefix = currentSubMap?.code || "L1";
+      const autoCode = `${prefix}-R${r + 1}C${c + 1}`;
+      setCellPointType(currentIsFloorLayer ? "ROUTE" : "STORAGE");
+      setCellCode(autoCode);
+      setCellHeading(0);
+      setCellEnabled(true);
+      setPosDirections({ up: false, right: false, down: false, left: false });
+      setHasStation(false);
+      setStationCode(`ST-${autoCode}`);
+      setStationType("HANDOFF");
+      setHasBinding(false);
+      setBindingLocCode(autoCode);
+      setBindingLocType(currentIsFloorLayer ? "FLOOR" : "STORAGE");
+      setBindingType("GRAPH_NODE");
+      setBindingSlotRef(autoCode);
+      setBindingLaneCode("");
+      setBindingDepth(1);
+      setBindingMaxWeight("");
+      setBindingStationCode("");
+      setBindingDeviceAddr("");
+    }
+  }, [selectedCells, activeTab, savedNodes, currentMapScopeId, currentSubMap, currentIsFloorLayer, setPosDirections]);
 
-    /**
-     * Nút "Lưu": Gửi toàn bộ dữ liệu cấu hình đã thay đổi lên Server
-     * Hàm này sẽ kiểm tra Tab hiện tại (Module/Tầng/Khu vực/Vị trí) để gọi API tương ứng
-     */
-    const handleSave = async () => {
-        if (isSaving) return;
-        if (selectedTab === 'module' && Object.keys(towerDrafts).length) {
-            notify.warning('Vui lòng chọn thiết lập trước khi lưu cấu hình!');
-            return;
-        }
-        setIsSaving(true);
-        const snapshot = {
-            modules: [...modules],
-            regions: [...regions],
-            areas: [...areas],
-            nodes: { ...savedNodes },
-            positionItems: [...positionItems]
-        };
+  const positionPreviewImg = useMemo(() => {
+    const areaType = pointTypeToAreaType(cellPointType);
+    return getSelectedTileName(posDirections, areaType);
+  }, [posDirections, cellPointType]);
 
+  const currentFloorStations = useMemo(() => {
+    if (!currentMapScopeId) return [];
+    const prefix = `map_${currentMapScopeId}:`;
+    const list: string[] = [];
+    Object.entries(savedNodes).forEach(([k, v]) => {
+      if (k.startsWith(prefix) && v.wcs?.station?.code) list.push(v.wcs.station.code);
+    });
+    return list;
+  }, [savedNodes, currentMapScopeId]);
+
+  const ensureDefaultAreaId = async (kind: "FLOOR" | "LEVEL"): Promise<string | null> => {
+    const targetType = kind === "FLOOR" ? "FREE_SPACE" : "DIRECT_STORAGE";
+    const existing = wcsAreas.find((a) => a.area_type === targetType);
+    if (existing) {
+      return existing.id;
+    }
+    const res = await upsertWcsArea(id, {
+      code: kind === "FLOOR" ? "FLOOR" : "TOWER",
+      name: kind === "FLOOR" ? "Mặt sàn kho" : "Khu tầng kho",
+      area_type: targetType,
+      dispatch_owner: "WCS",
+    });
+    if (!res.ok) {
+      notify.error(res.error);
+      return null;
+    }
+    return res.data.id;
+  };
+
+  // ==========================================
+  // VERSION & COPY FLOOR ACTIONS
+  // ==========================================
+
+  const handleCreateDraft = async () => {
+    setActionLoading("draft");
+    try {
+      const res = await createWcsDraftMapVersion(id);
+      if (!res.ok) {
+        notify.error(res.error);
+        return;
+      }
+      notify.success(`Đã tạo bản nháp v${res.data.revision}`);
+      setCurrentVersionId(res.data.id);
+      refreshGlobal();
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const handleSeedTowerM1 = () => {
+    if (!currentVersionId || !isDraftVersion) return;
+    setConfirmModal({
+      open: true,
+      title: "Khởi tạo mẫu Tháp Thép Tấm M1",
+      content: "Hệ thống sẽ tạo 10 tầng mẫu M1-L01 → M1-L10 vào bản nháp hiện tại. Tiếp tục?",
+      onConfirm: async () => {
+        setActionLoading("seed");
         try {
-            // 2. Compute final data locally for API
-            const currentSelectedArr = Array.from(selectedCells);
-
-            // This local array is the "Source of Truth" for the current API call
-            const finalAreas = areas.map(a => {
-                if (a.id === editingId && activeTab === 'area') {
-                    // Force the current editing session data into the object
-                    return { ...a, nodes: currentSelectedArr, isModified: true };
-                }
-                return a;
-            });
-
-            const finalFloors = regions.map(f => {
-                if (f.id === editingId && activeTab === 'region') {
-                    return { ...f, nodes: currentSelectedArr, isModified: true };
-                }
-                return f;
-            });
-
-            if (isElevation) {
-                let result: any;
-                if (selectedTab === 'grid') {
-                    setSavingGrid(true);
-                    try {
-                        const rawRows = (gridRows ?? (ctx.hasElevation ? String(ctx.rows) : "")).trim();
-                        const rawCols = (gridColumns ?? (ctx.hasElevation ? String(ctx.columns) : "")).trim();
-                        if (!rawRows || !rawCols) {
-                            notify.warning('Vui lòng nhập đầy đủ số hàng và số cột.');
-                            return;
-                        }
-                        const targetRows = Number(rawRows);
-                        const targetCols = Number(rawCols);
-                        if (!Number.isInteger(targetRows) || targetRows <= 0 || targetRows > 32767) {
-                            notify.warning('Số hàng phải là số nguyên từ 1 đến 32767.');
-                            return;
-                        }
-                        if (!Number.isInteger(targetCols) || targetCols <= 0 || targetCols > 32767) {
-                            notify.warning('Số cột phải là số nguyên từ 1 đến 32767.');
-                            return;
-                        }
-                        if (ctx.hasElevation && (targetRows < minRequiredRows || targetCols < minRequiredCols)) {
-                            notify.warning(`Kích thước tối thiểu để không cắt mất dữ liệu đang có là ${minRequiredRows} hàng × ${minRequiredCols} cột.`);
-                            return;
-                        }
-                        const res = await saveElevationGrid(id, targetRows, targetCols);
-                        if (!res || typeof res !== 'object') throw new Error('Không thể lưu kích thước lưới kho.');
-                        if ('error' in res) throw new Error(String(res.error));
-
-                        const currentWh = warehouses.find(w => w.id === id);
-                        if (whCode.trim() && whName.trim() && (whCode.trim() !== (currentWh?.code || '') || whName.trim() !== (currentWh?.name || ''))) {
-                            const whRes = await updateWarehouse(id, {
-                                code: whCode.trim(),
-                                name: whName.trim(),
-                                warehouse_type: ctx.warehouseType === 'MANUAL' ? 'MANUAL' : 'AUTOMATED',
-                                number_tower: manualModuleCount,
-                            });
-                            if (typeof whRes === 'string' || whRes?.error) {
-                                throw new Error(whRes?.error || whRes);
-                            }
-                        }
-
-                        refreshFloor();
-                        refreshGlobal();
-                        notify.success('Đã lưu cấu hình kho.');
-                        return;
-                    } catch (err: any) {
-                        throw new Error(err.message || 'Không thể lưu cấu hình kho.');
-                    } finally {
-                        setSavingGrid(false);
-                    }
-                } else if (activeTab === 'region') {
-                    const error = validateMapLayout(finalFloors, ctx.rows, ctx.columns);
-                    if (error) throw new Error(error);
-                    result = await saveTowerMap(id, modules.map(module => ({
-                        ...(module.isNew || module.id.startsWith('new_') ? {} : { id: module.id }),
-                        code: module.code,
-                        name: module.name,
-                        ...(module.status ? { status: module.status } : {}),
-                        ...(module.plc_ip_address !== undefined ? { plc_ip_address: module.plc_ip_address } : {}),
-                        ...(module.max_capacity_kg !== undefined ? { max_capacity_kg: module.max_capacity_kg } : {}),
-                        nodes: (() => {
-                            const cells = finalFloors.filter(f => f.moduleId === module.id).flatMap(f => f.nodes);
-                            const bottom = cells.reduce((min, cell) => Math.min(min, Number(cell.split(',')[0])), Infinity);
-                            return cells.map(cell => {
-                                const [r, c] = cell.split(',').map(Number);
-                                const previous = savedNodes[`map_${currentMapScopeId}:${cell}`];
-                                const old = previous?.regionId === module.id ? previous : undefined;
-                                return {
-                                    ...(old?.nodeId ? { id: old.nodeId } : {}),
-                                    code: old?.code || `${module.code}-${c + 1}-${r + 1}`,
-                                    name: old?.name || `${module.code}-${c + 1}-${r + 1}`,
-                                    x: c + 1, y: r + 1,
-                                    level_number: r - bottom + 1,
-                                };
-                            });
-                        })(),
-                    })));
-                } else if (activeTab === 'area') {
-                    const zones = finalAreas.map(area => {
-                        const region = finalFloors.find(f => f.id === area.regionId);
-                        const isFloor = area.zoneScope === 'FLOOR' || !area.regionId;
-                        if (isFloor) {
-                            return {
-                                ...(area.isNew ? {} : { id: area.id }),
-                                zone_scope: 'FLOOR' as const,
-                                tower_id: null,
-                                name: area.name, code: area.code, zone_type_id: area.zoneTypeId,
-                                node_ids: [],
-                                floor_cells: area.nodes.map(cell => {
-                                    const [row, column] = cell.split(',').map(Number);
-                                    return { x: column + 1, y: row + 1 };
-                                }),
-                            };
-                        }
-                        if (!region?.moduleId) throw new Error('Khu vực chưa được gán module.');
-                        const nodeIds = area.nodes.map(cell => savedNodes[`map_${currentMapScopeId}:${cell}`]?.nodeId);
-                        if (!nodeIds.length || nodeIds.some(value => !value)) throw new Error('Khu vực chưa khai báo vị trí.');
-                        return {
-                            ...(area.isNew ? {} : { id: area.id }),
-                            zone_scope: 'TOWER' as const,
-                            tower_id: region.moduleId,
-                            name: area.name, code: area.code, zone_type_id: area.zoneTypeId,
-                            node_ids: nodeIds,
-                        };
-                    });
-                    result = await saveTowerMapZones(id, zones);
-                } else if (activeTab === 'position') {
-                    const selectedList = Array.from(selectedCells);
-                    if (selectedList.length === 0) throw new Error('Vui lòng chọn ít nhất một vị trí.');
-                    if (selectedList.length === 1) {
-                        const cell = selectedList[0];
-                        const node = savedNodes[`map_${currentMapScopeId}:${cell}`];
-                        if (!node?.nodeId) throw new Error('Vị trí chưa được lưu.');
-                        if (!posName.trim()) throw new Error('Vui lòng nhập tên vị trí.');
-                        const location = allLocations.find(l => l.node_id === node.nodeId);
-                        const isTowerStorage = Boolean(location && location.location_scope !== 'FLOOR' && node.nodeType !== 'FLOOR');
-                        const address: { side_code?: string; level_number?: number } = {};
-                        if (isTowerStorage) {
-                            const level = Number(levelNumber);
-                            if (!sideCode.trim() || !Number.isSafeInteger(level) || level < 1) throw new Error('Vui lòng nhập bên chứa và mức khay hợp lệ.');
-                            address.side_code = sideCode.trim(); address.level_number = level;
-                        }
-                        const previousValue = typeof node.value === 'string' ? node.value : node.value == null ? '' : JSON.stringify(node.value);
-                        result = await saveTowerNode(id, node.nodeId, {
-                            name: posName.trim(), qrcode: posQrCode,
-                            ...(nodeValue !== previousValue ? { value: nodeValue } : {}),
-                            directions: serializeNodeDirections(posDirections),
-                            ...address,
-                        });
-                    } else {
-                        const nodesToUpdate = selectedList.map(cell => savedNodes[`map_${currentMapScopeId}:${cell}`]);
-                        if (nodesToUpdate.some(n => !n?.nodeId)) {
-                            throw new Error('Có ô được chọn chưa thuộc node đã lưu. Vui lòng lưu Module kho trước.');
-                        }
-                        const serializedDirs = serializeNodeDirections(posDirections);
-                        const results = await Promise.all(
-                            nodesToUpdate.map(n => saveTowerNode(id, n!.nodeId!, { directions: serializedDirs }))
-                        );
-                        const failed = results.find(r => typeof r === 'string' || (r && typeof r === 'object' && 'error' in r && Boolean((r as { error?: unknown }).error)));
-                        result = failed || { success: true };
-                    }
-                }
-                if (typeof result === 'string' || result?.error) {
-                    restoreSnapshot(snapshot);
-                    notify.error(String(result?.error || result));
-                    return;
-                }
-                clearModifiedFlags(); clearDeleteQueue();
-                setUnlockedModuleIds(new Set());
-                setUnlockedAreaIds(new Set());
-                setEditingId(null); setSelectedCells(new Set()); setInitialEditingKeys(new Set());
-                refreshFloor(); refreshGlobal();
-                notify.success('Lưu cấu hình tower thành công');
-                return;
-            }
-
-            throw new Error('Kho tháp sử dụng cấu hình bản đồ 2D chung.');
-        } catch (error: any) {
-            console.error("Save error:", error);
-            restoreSnapshot(snapshot);
-            notify.error(`Lưu thất bại: ${error.message || "Vui lòng kiểm tra lại"}`);
+          const res = await seedWcsTowerM1(currentVersionId);
+          if (!res.ok) notify.error(res.error);
+          else {
+            notify.success("Đã khởi tạo mẫu Tháp M1 (10 tầng)!");
+            refreshFloor();
+            refreshGlobal();
+          }
         } finally {
-            setIsSaving(false);
+          setActionLoading(null);
+          setConfirmModal((prev) => ({ ...prev, open: false }));
         }
-    };
+      },
+    });
+  };
 
-    /**
-     * Nút "Hủy": Hủy bỏ toàn bộ các item mới tạo (chưa lưu) và xóa các thay đổi nháp
-     */
-    const handleCancel = () => {
-        setTowerDrafts({});
-        setUnlockedModuleIds(new Set());
-        setUnlockedAreaIds(new Set());
-        setPickingTowerAnchor(null);
-        discardUnsaved();
-        clearDeleteQueue();
-        setEditingId(null);
-        setSelectedCells(new Set());
-        setInitialEditingKeys(new Set());
-    };
+  const handleValidate = async () => {
+    if (!currentVersionId) return;
+    setActionLoading("validate");
+    try {
+      const res = await validateWcsMapVersion(currentVersionId);
+      if (!res.ok) notify.error(res.error);
+      else setValidationModal({ open: true, report: res.data });
+    } finally {
+      setActionLoading(null);
+    }
+  };
 
-    /**
-     * Xử lý khi người dùng chuyển Tab (từ Module sang Tầng, Tầng sang Khu vực...)
-     * Sẽ hiện cảnh báo nếu đang có thay đổi chưa được lưu
-     */
-    const handleTabChange = (val: TabKey) => {
-        if (val === selectedTab && !towerAreaRegionId) return;
-        if (selectedTab === 'module' && Object.keys(towerDrafts).length) {
-            notify.warning('Vui lòng xác nhận lưu trước khi chuyển tab!');
-            return;
-        }
-        setPickingTowerAnchor(null);
-        if (isElevation && selectedTab === 'module' &&
-            (modules.some(m => m.isModified) || regions.some(f => f.isModified || f.isNew))) {
-            notify.warning('Vui lòng lưu cấu hình module trước khi chuyển sang bước tiếp theo.');
-            return;
-        }
-        const hasUnsaved =
-            regions.some(f => f.isModified || (f.isNew && f.nodes.length > 0)) ||
-            areas.some(a => a.isModified || (a.isNew && Boolean(a.name.trim() || a.code.trim() || a.zoneTypeId || a.nodes.length > 0))) ||
-            positionItems.some(p => p.isNew) ||
-            zonesToDelete.length > 0 ||
-            regionsToDelete.length > 0;
-        if (hasUnsaved) {
-            setConfirmModal({
-                open: true,
-                title: 'Xác nhận chuyển tab',
-                content: 'Bạn có các thay đổi chưa lưu. Nếu chuyển tab, các mục mới chưa lưu sẽ bị xóa. Bạn có chắc chắn?',
-                onConfirm: () => {
-                    setTowerDrafts({});
-                    setPickingTowerAnchor(null);
-                    discardUnsaved();
-                    clearDeleteQueue();
-                    setTowerAreaRegionId(null);
-                    setAreaKeys([]);
-                    setActiveTab(val);
-                    setInitialEditingKeys(new Set());
-                    setConfirmModal(prev => ({ ...prev, open: false }));
-                }
-            });
-        } else {
-            discardUnsaved();
-            setTowerAreaRegionId(null);
-            setAreaKeys([]);
-            setActiveTab(val);
-            setEditingId(null);
-            setSelectedCells(new Set());
-            setInitialEditingKeys(new Set());
-        }
-    };
-
-    /* ---- Active collapse keys per tab ---- */
-    const [moduleKeys, setModuleKeys] = useState<string[]>([modules[0]?.id ?? ""]);
-    const [regionKeys, setRegionKeys] = useState<string[]>([]);
-    const [areaKeys, setAreaKeys] = useState<string[]>([]);
-    const [positionKeys, setPositionKeys] = useState<string[]>([]);
-
-    useEffect(() => {
-        if (filteredRegions.length > 0) {
-            const lastId = filteredRegions[filteredRegions.length - 1].id;
-            if (!regionKeys.includes(lastId)) setRegionKeys(prev => [...prev, lastId]);
-        }
-    }, [filteredRegions.length]);
-
-    useEffect(() => {
-        if (filteredAreas.length > 0) {
-            const lastArea = filteredAreas[filteredAreas.length - 1];
-            if (lastArea.isNew && !areaKeys.includes(lastArea.id)) {
-                setAreaKeys([lastArea.id]);
+  const handlePublish = () => {
+    if (!currentVersionId || !isDraftVersion) return;
+    setConfirmModal({
+      open: true,
+      title: "Xuất bản phiên bản bản đồ",
+      content: "Phiên bản này sẽ chuyển sang PUBLISHED (bản cũ sẽ chuyển sang RETIRED). Tiếp tục?",
+      onConfirm: async () => {
+        setActionLoading("publish");
+        try {
+          const res = await publishWcsMapVersion(id, currentVersionId);
+          if (!res.ok) {
+            notify.error(res.error);
+            if (res.data && typeof res.data === "object" && "errors" in res.data) {
+              setValidationModal({ open: true, report: res.data as WcsValidationReport });
             }
+          } else {
+            notify.success(`Đã xuất bản bản đồ v${res.data.version.revision}!`);
+            refreshGlobal();
+            refreshFloor();
+          }
+        } finally {
+          setActionLoading(null);
+          setConfirmModal((prev) => ({ ...prev, open: false }));
         }
-    }, [filteredAreas.length]);
+      },
+    });
+  };
 
-    useEffect(() => {
-        if (filteredPositionItems.length > 0) {
-            const lastId = filteredPositionItems[filteredPositionItems.length - 1].key;
-            if (!positionKeys.includes(lastId)) setPositionKeys(prev => [...prev, lastId]);
+  const handleExportLocations = async () => {
+    setActionLoading("export");
+    try {
+      const res = await exportWcsLocations(id, currentVersionId || undefined);
+      if (!res.ok) notify.error(res.error);
+      else setExportModal({ open: true, result: res.data });
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const handleConfirmCopyFloor = async () => {
+    if (!wcsSnapshot || !currentSubMap || !copyFromSubMapId) {
+      notify.warning("Vui lòng chọn tầng nguồn để sao chép.");
+      return;
+    }
+    const sourceSubMap = wcsSubMaps.find((s) => s.id === copyFromSubMapId);
+    if (!sourceSubMap) return;
+    setActionLoading("copy");
+    try {
+      const cloned = cloneSubMapLayout(sourceSubMap, currentSubMap, wcsSnapshot);
+      const res = await saveWcsSubMapLayout(currentSubMap.id, cloned);
+      if (!res.ok) {
+        notify.error(res.error);
+        return;
+      }
+      notify.success(`Đã sao chép cấu hình từ ${sourceSubMap.code} sang ${currentSubMap.code}!`);
+      setCopyModalVisible(false);
+      setCopyFromSubMapId("");
+      refreshFloor();
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  // ==========================================
+  // TAB 1 ("Tầng"): LAYER CRUD & CROSS-FLOOR LINKS
+  // ==========================================
+
+  const prepareNewLayerForm = (kind: "FLOOR" | "LEVEL") => {
+    const nextFloorNo =
+      kind === "FLOOR" ? 1 : Math.max(0, ...wcsSubMaps.map((s) => s.floor_no)) + 1;
+    const floorCount = wcsSubMaps.filter((s) => isFloorLayer(s)).length;
+    setLayerForm({
+      layerKind: kind,
+      code:
+        kind === "FLOOR"
+          ? `FLOOR-${String(floorCount + 1).padStart(2, "0")}`
+          : `L${String(nextFloorNo).padStart(2, "0")}`,
+      label: kind === "FLOOR" ? `Mặt sàn ${floorCount + 1}` : `Tầng ${nextFloorNo}`,
+      floor_no: nextFloorNo,
+      rows: kind === "FLOOR" ? 8 : 5,
+      cols: kind === "FLOOR" ? 12 : 9,
+      cell_mm: 1200,
+      coordinate_system: "GRID_MM",
+    });
+    setActiveTab("grid");
+  };
+
+  const handleSaveLayer = async (override?: Partial<typeof layerForm>) => {
+    if (!currentVersionId || !isDraftVersion) {
+      notify.warning("Chỉ có thể thêm/sửa tầng ở phiên bản DRAFT.");
+      return;
+    }
+    const f = { ...layerForm, ...override };
+    const code = f.code.trim();
+    if (!code) {
+      notify.warning("Vui lòng nhập Mã tầng/lớp.");
+      return;
+    }
+    setIsSaving(true);
+    try {
+      const areaId = await ensureDefaultAreaId(f.layerKind);
+      if (!areaId) return;
+      const cellMM = Math.max(100, Number(f.cell_mm) || 1200);
+      const rows = Math.max(1, Number(f.rows) || 5);
+      const cols = Math.max(1, Number(f.cols) || 9);
+
+      const res = await upsertWcsSubMap(currentVersionId, {
+        area_id: areaId,
+        code,
+        floor_no: Math.max(1, Number(f.floor_no) || 1),
+        coordinate_system: f.coordinate_system,
+        width_mm: cols * cellMM,
+        height_mm: rows * cellMM,
+        origin_x_mm: 0,
+        origin_y_mm: 0,
+        attributes: {
+          cols,
+          rows,
+          cell_mm: cellMM,
+          label: f.label.trim() || code,
+          is_floor_layer: f.layerKind === "FLOOR",
+        },
+      });
+      if (!res.ok) {
+        notify.error(res.error);
+        return;
+      }
+      notify.success(`Đã lưu ${res.data.code} (${rows}×${cols})`);
+      setCurrentMapScopeId(res.data.id);
+      refreshGlobal();
+      refreshFloor();
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleDeleteLayer = (subMapId: string, code: string) => {
+    setConfirmModal({
+      open: true,
+      title: "Xóa tầng/lớp bản đồ",
+      content: `Bạn có chắc chắn muốn xóa "${code}" và toàn bộ dữ liệu trên tầng này?`,
+      onConfirm: async () => {
+        const res = await deleteWcsSubMap(subMapId);
+        if (!res.ok) notify.error(res.error);
+        else {
+          notify.success(`Đã xóa ${code}`);
+          if (currentMapScopeId === subMapId) setCurrentMapScopeId("");
+          refreshFloor();
         }
-    }, [filteredPositionItems.length]);
+        setConfirmModal((prev) => ({ ...prev, open: false }));
+      },
+    });
+  };
 
-    useEffect(() => {
-        if (activeTab === "position" && selectedCells.size > 0) {
-            const selectedArr = Array.from(selectedCells);
-            const firstCell = selectedArr[0];
-            const [r, c] = firstCell.split(',').map(Number);
-            const prefix = `map_${currentMapScopeId}:`;
-            const firstNode = savedNodes[`${prefix}${firstCell}`];
-            const loc = allLocations?.find(l =>
-                (l.node_id && firstNode?.nodeId && l.node_id === firstNode.nodeId) ||
-                (l.x === c + 1 && l.y === r + 1)
-            );
+  const handleAddTopologyLink = async () => {
+    if (!currentVersionId || !isDraftVersion) return;
+    if (!linkForm.from_station_id || !linkForm.to_station_id) {
+      notify.warning("Vui lòng chọn Trạm đi và Trạm đến.");
+      return;
+    }
+    if (linkForm.from_station_id === linkForm.to_station_id) {
+      notify.warning("Trạm đi và Trạm đến không được trùng nhau.");
+      return;
+    }
+    setIsSaving(true);
+    try {
+      const res = await upsertWcsTopologyLink(currentVersionId, {
+        from_station_id: linkForm.from_station_id,
+        to_station_id: linkForm.to_station_id,
+        link_type: linkForm.link_type,
+        travel_cost_ms: Math.max(100, Number(linkForm.travel_cost_ms) || 400),
+        bidirectional: linkForm.bidirectional,
+      });
+      if (!res.ok) notify.error(res.error);
+      else {
+        notify.success("Đã lưu liên kết giữa các tầng.");
+        refreshFloor();
+      }
+    } finally {
+      setIsSaving(false);
+    }
+  };
 
-            if (firstNode || loc) {
-                if (isSingleSelect) setPosQrCode(firstNode?.qrCode || loc?.qrcode || "");
-                if (firstNode?.directions) setPosDirections(firstNode.directions);
-                setPosName(loc?.name || firstNode?.name || loc?.code || "");
-            }
-        } else if (activeTab === "position" && selectedCells.size === 0) {
-            setPosName("");
-            setPosQrCode("");
-            setPosDirections({ up: false, right: false, down: false, left: false });
+  const handleDeleteTopologyLink = (linkId: string) => {
+    setConfirmModal({
+      open: true,
+      title: "Xóa liên kết",
+      content: "Bạn có chắc chắn muốn xóa liên kết này không?",
+      onConfirm: async () => {
+        const res = await deleteWcsTopologyLink(linkId);
+        if (!res.ok) notify.error(res.error);
+        else {
+          notify.success("Đã xóa liên kết.");
+          refreshFloor();
         }
-    }, [selectedCells, activeTab, savedNodes, isSingleSelect, allLocations, currentMapScopeId]);
+        setConfirmModal((prev) => ({ ...prev, open: false }));
+      },
+    });
+  };
 
-    // Sync selection back to the item being edited in real-time
-    useEffect(() => {
-        if (editingId) {
-            const currentKeys = Array.from(selectedCells);
-            if (activeTab === 'region') {
-                const fl = regions.find(f => f.id === editingId);
-                const isChanged = fl && (fl.nodes.length !== currentKeys.length || fl.nodes.some((k, i) => k !== currentKeys[i]));
-                if (isChanged) updateRegion(editingId, { nodes: currentKeys });
-            } else if (activeTab === 'area') {
-                const ar = areas.find(a => a.id === editingId);
-                if (ar) {
-                    let newFloorId = ar.regionId;
-                    if (currentKeys.length > 0) {
-                        const firstCell = currentKeys[0];
-                        const matchedFloor = regions.find(f => f.nodes.includes(firstCell));
-                        if (matchedFloor && matchedFloor.id !== newFloorId) {
-                            newFloorId = matchedFloor.id;
-                        }
-                    }
+  // ==========================================
+  // TAB 2 ("Khu vực"): ZONE COLLAPSE CARD HANDLERS (exact manual-snoul pattern!)
+  // ==========================================
 
-                    const isChanged = ar.nodes.length !== currentKeys.length || ar.nodes.some((k, i) => k !== currentKeys[i]) || newFloorId !== ar.regionId;
-                    if (isChanged) {
-                        updateArea(editingId, { nodes: currentKeys, regionId: newFloorId });
-                    }
-                }
-            }
-        }
-    }, [selectedCells, editingId, activeTab, regions, areas, updateRegion, updateArea, removeNodes]);
-    // chọn hướng đi ảnh thay đổi 
-    const positionPreviewImg = useMemo(() => {
-        // if (activeTab !== 'position') return 'node.svg';
-        let areaType = "";
-        if (selectedCells.size > 0) {
-            const firstCell = Array.from(selectedCells)[0];
-            const area = filteredAreas.find(a => a.nodes.includes(firstCell));
-            areaType = area?.areaType || "";
-        }
-        return getSelectedTileName(posDirections, areaType);
-    }, [posDirections, selectedCells, filteredAreas, activeTab]);
+  const handleEditZone = (zone: WcsFloorZone) => {
+    setEditingId(zone.id);
+    setSelectedCells(new Set(zone.nodes));
+    setInitialEditingKeys(new Set(zone.nodes));
+    setZoneCollapseKeys([zone.id]);
+  };
 
-    // Auto-open and scroll to the collapse item when editingId changes
-    useEffect(() => {
-        if (editingId) {
-            // Ensure the collapse is open
-            if (activeTab === 'region') {
-                if (isElevation) {
-                    const moduleId = regions.find(f => f.id === editingId)?.moduleId;
-                    if (moduleId) setModuleKeys([moduleId]);
-                } else {
-                    setRegionKeys(prev => prev.includes(editingId) ? prev : [...prev, editingId]);
-                }
-            } else if (activeTab === 'area') {
-                setAreaKeys([editingId]);
-
-            } else if (activeTab === 'position') {
-                setPositionKeys(prev => prev.includes(editingId) ? prev : [...prev, editingId]);
-            }
-
-            // Scroll to the item
-            // Use a small delay to ensure the DOM is updated/expanded
-            const timer = setTimeout(() => {
-                const element = document.getElementById(`collapse-item-${editingId}`);
-                if (element) {
-                    element.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                }
-            }, 300);
-            return () => clearTimeout(timer);
-        }
-    }, [editingId, activeTab, isElevation, regions]);
-
-    /* ---- Options for select dropdowns ---- */
-    const moduleOptions = modules.filter(m => m.name).map(m => ({ value: m.id, label: m.name || m.id }));
-    const areaPresets = towerAreaRegionId ? [
-        { type: 'STORAGE', name: 'Dãy khay trái', column: 0 },
-        { type: 'LIFTER', name: 'Trục lifter', column: 1 },
-        { type: 'STORAGE', name: 'Dãy khay phải', column: 2 },
-    ] : [
-        { type: 'MOVING', name: 'Đường di chuyển' },
-        { type: 'INBOUND', name: 'Cổng nhập' },
-        { type: 'OUTBOUND', name: 'Cổng xuất' },
-        { type: 'WAITING', name: 'Khu chờ' },
-        { type: 'BUFFER', name: 'Khu đệm' },
-    ];
-    const areaRegion = filteredRegions.find(region => region.id === towerAreaRegionId);
-    const towerColumns = [...new Set(areaRegion?.nodes.map(cell => Number(cell.split(',')[1])))].sort((a, b) => a - b);
-    const configureAreaPreset = (preset: { type: string; name: string; column?: number }) => {
-        const zoneType = zoneTypes.find(type => type.code === preset.type);
-        if (!zoneType) return;
-        const column = preset.column === undefined || towerColumns.length !== 3 ? undefined : towerColumns[preset.column];
-        const targetCells = column === undefined ? [] : (areaRegion?.nodes ?? []).filter(cell => Number(cell.split(',')[1]) === column);
-        const currentAreas = filteredAreas.map(area => area.id === editingId ? { ...area, nodes: [...selectedCells] } : area);
-        const existing = currentAreas.find(area => area.zoneTypeId === zoneType.id &&
-            (area.name === preset.name || targetCells.some(cell => area.nodes.includes(cell))));
-        if (existing) {
-            if (existing.id !== editingId) handleEdit(existing.id, existing.nodes);
-            return;
-        }
-        if (editingId) saveAreaNodes(editingId, [...selectedCells]);
-        const taken = new Set(currentAreas.flatMap(area => area.nodes));
-        const regionId = towerAreaRegionId || (areaRegionIds.size === 1 ? [...areaRegionIds][0] : '');
-        const codePrefix = modules.find(module => module.id === areaRegion?.moduleId)?.code || 'SAN';
-        const code = [codePrefix, preset.type, preset.column === undefined ? '' : preset.column + 1].filter(Boolean).join('-');
-        let uniqueCode = code;
-        for (let suffix = 2; areas.some(area => area.code === uniqueCode); suffix++) uniqueCode = `${code}-${suffix}`;
-        addArea(regionId, {
-            name: preset.name, code: uniqueCode, zoneTypeId: zoneType.id,
-            areaType: ZONE_TYPE_MAP[preset.type], nodes: targetCells.filter(cell => !taken.has(cell)),
-        });
+  const handleAddZone = () => {
+    if (!isDraftVersion || !currentSubMap) return;
+    const defaultPreset = currentIsFloorLayer ? ZONE_TYPE_PRESETS[2] : ZONE_TYPE_PRESETS[0];
+    const newId = genZoneId();
+    const idx = floorZones.length + 1;
+    const newZone: WcsFloorZone = {
+      id: newId,
+      name: `Khu vực ${idx}`,
+      code: `${currentSubMap.code}-Z${idx}`,
+      pointType: defaultPreset.pointType,
+      areaType: defaultPreset.areaType,
+      locationType: defaultPreset.locationType,
+      bindingType: defaultPreset.bindingType,
+      stationType: defaultPreset.stationType,
+      nodes: [],
+      isNew: true,
     };
-    const regionOptions = filteredRegions.filter(f => f.name).map(f => ({ value: f.id, label: isElevation ? (modules.find(m => m.id === f.moduleId)?.name || f.name) : f.name }));
+    setFloorZones((prev) => [...prev, newZone]);
+    setEditingId(newId);
+    setSelectedCells(new Set());
+    setInitialEditingKeys(new Set());
+    setZoneCollapseKeys([newId]);
+  };
 
+  const handleUpdateZoneMeta = (zoneId: string, patch: Partial<WcsFloorZone>) => {
+    setFloorZones((prev) =>
+      prev.map((z) => {
+        if (z.id !== zoneId) return z;
+        const updated = { ...z, ...patch };
+        if (updated.nodes.length > 0) {
+          syncZoneToCanvas(updated, updated.nodes);
+        }
+        return updated;
+      }),
+    );
+  };
 
-    const areaEditor = activeTab === 'area' ? (
-        <div className="flex flex-col ">
-            <Collapse
-                activeKey={areaKeys}
-                onChange={(k) => setAreaKeys(k as string[])}
-                expandIcon={({ isActive }) => <DownOutlined rotate={isActive ? -180 : 0} style={{ color: "#076EB8", fontSize: 12 }} />}
-                expandIconPlacement="end" collapsible="header"
-                style={{ background: "transparent", border: "none" }}
-                styles={collapseStyles}
-                items={filteredAreas.map((area, idx) => {
-                    const isAreaUnlocked = Boolean(area.isNew) || unlockedAreaIds.has(area.id);
-                    const isAreaFieldsDisabled = !isAreaUnlocked;
-                    return {
-                        key: area.id,
-                        label: (
-                            <div
-                                className="w-full "
-                                onClick={() => {
-                                    if (editingId !== area.id) handleEdit(area.id, area.nodes);
-                                }}
-                            >
-                                <span className="font-normal text-[#076EB8] text-[14px]">{area.name || `Khu vực ${idx + 1}`}</span>
-                            </div>
-                        ),
-                        style: { marginBottom: 12, border: "0.5px solid #076EB8", borderRadius: "8px", overflow: "hidden", background: "#fff", boxShadow: "0px 4px 4px 0px rgba(0, 0, 0, 0.05)", },
-                        children: (
-                            <div>
-                                <div className="h-[0.5px] bg-[#076EB8] mx-4 " />
-                                <div id={`collapse-item-${area.id}`} className={`flex flex-col gap-3 pt-3 pb-2 px-2.5 ${area.id === editingId && 'bg-[#F8FCFF]'}`}>
-                                    <FormRow label="Phạm vi" required>
-                                        <CustomSelect
-                                            className="!text-[#54545499] !h-[35px] !rounded-[8px]"
-                                            placeholder="Mặt sàn (Floor)"
-                                            options={[
-                                                { value: '__FLOOR__', label: 'Mặt sàn (Floor)' },
-                                                ...regionOptions.filter(option => areaRegionIds.has(option.value)),
-                                            ]}
-                                            value={area.regionId || '__FLOOR__'}
-                                            onChange={(v) => updateArea(area.id, { regionId: v === '__FLOOR__' ? '' : v, zoneScope: v === '__FLOOR__' ? 'FLOOR' : 'TOWER' })}
-                                            disabled
-                                            suffixIcon={
-                                                <svg width="14.45" height="7.16" viewBox="0 0 18 9" fill="none" xmlns="http://www.w3.org/2000/svg">
-                                                    <path d="M8.6675 8.5975C7.9675 8.5975 7.2675 8.3275 6.7375 7.7975L0.2175 1.2775C-0.0725 0.987499 -0.0725 0.5075 0.2175 0.2175C0.5075 -0.0725 0.9875 -0.0725 1.2775 0.2175L7.7975 6.7375C8.2775 7.2175 9.0575 7.2175 9.5375 6.7375L16.0575 0.2175C16.3475 -0.0725 16.8275 -0.0725 17.1175 0.2175C17.4075 0.5075 17.4075 0.987499 17.1175 1.2775L10.5975 7.7975C10.0675 8.3275 9.3675 8.5975 8.6675 8.5975Z" fill="#076EB8" />
-                                                </svg>
-                                            }
-                                        />
-                                    </FormRow>
-                                    <FormRow label="Loại khu vực" required>
-                                        <CustomSelect
-                                            disabled={isAreaFieldsDisabled}
-                                            className={`!h-[35px] !rounded-[8px] ${isAreaFieldsDisabled ? '!text-[#54545499] [&_.ant-select-selection-item]:!text-[#54545499]' : '!text-[#484848]'}`}
-                                            placeholder="Chọn loại khu vực"
-                                            options={zoneTypes.map(zt => ({ value: zt.id, label: zt.name }))}
-                                            value={area.zoneTypeId || undefined}
-                                            onChange={(v) => {
-                                                const selected = zoneTypes.find(zt => zt.id === v);
-                                                const mappedType = selected ? ZONE_TYPE_MAP[selected.code] : '';
-                                                updateArea(area.id, {
-                                                    zoneTypeId: v,
-                                                    areaType: mappedType,
-                                                });
-                                            }}
-                                        />
-                                    </FormRow>
-                                    <FormRow label="Tên khu vực" required>
-                                        <CustomInput disabled={isAreaFieldsDisabled} className={`!h-[35px] !rounded-[8px] ${isAreaFieldsDisabled ? '!text-[#54545499]' : '!text-[#484848]'}`} placeholder="Nhập tên khu vực" value={area.name} onChange={(e) => updateArea(area.id, { name: e.target.value })} />
-                                    </FormRow>
-                                    <FormRow label="Mã khu vực" required>
-                                        <CustomInput disabled={isAreaFieldsDisabled} className={`!h-[35px] !rounded-[8px] ${isAreaFieldsDisabled ? '!text-[#54545499]' : '!text-[#484848]'}`} placeholder="Nhập mã khu vực" value={area.code} onChange={(e) => updateArea(area.id, { code: e.target.value })} />
-                                    </FormRow>
-                                    <FormRow label="Vị trí" required>
-                                        <div className="flex flex-col gap-1">
-                                            <span className="text-[12px] text-[#484848] truncate">Đã chọn: {editingId === area.id ? selectedCells.size : area.nodes.length} vị trí</span>
-                                            <SelectedCellsTags
-                                                cells={editingId === area.id ? Array.from(selectedCells) : area.nodes}
-                                                canRemove={editingId === area.id && isAreaUnlocked}
-                                                onRemove={(cell) => { const n = new Set(selectedCells); n.delete(cell); setSelectedCells(n); }}
-                                            />
-                                        </div>
-                                    </FormRow>
+  const handleRemoveZone = (zone: WcsFloorZone) => {
+    if (!currentSubMap) return;
+    const prefix = `map_${currentSubMap.id}:`;
+    setCanvasNodes((prev) => {
+      const next = { ...prev };
+      zone.nodes.forEach((cell) => delete next[`${prefix}${cell}`]);
+      return next;
+    });
+    setFloorZones((prev) => prev.filter((z) => z.id !== zone.id));
+    if (editingId === zone.id) {
+      setEditingId(null);
+      setSelectedCells(new Set());
+    }
+    setHasLayoutDirty(true);
+  };
 
-                                    <ActionIcons
-                                        onEdit={() => {
-                                            if (unlockedAreaIds.has(area.id)) {
-                                                setUnlockedAreaIds(prev => {
-                                                    const next = new Set(prev);
-                                                    next.delete(area.id);
-                                                    return next;
-                                                });
-                                                if (editingId === area.id) {
-                                                    saveAreaNodes(area.id, Array.from(selectedCells));
-                                                    setEditingId(null);
-                                                    setSelectedCells(new Set());
-                                                    setInitialEditingKeys(new Set());
-                                                }
-                                            } else {
-                                                setUnlockedAreaIds(prev => {
-                                                    const next = new Set(prev);
-                                                    next.add(area.id);
-                                                    return next;
-                                                });
-                                                handleEdit(area.id, area.nodes);
-                                            }
-                                        }}
-                                        onDelete={() => removeArea(area.id)}
-                                    />
-                                </div>
-                            </div>
-                        ),
-                    };
-                })}
+  // ==========================================
+  // TAB 3 ("Vị trí"): CELL EDITING & ATOMIC SAVE
+  // ==========================================
+
+  const handleAutoConnectEdges = () => {
+    if (!isDraftVersion || !currentSubMap) return;
+    const prefix = `map_${currentSubMap.id}:`;
+    setCanvasNodes((prev) => {
+      const next = { ...prev };
+      const coords = new Set<string>();
+      Object.keys(next).forEach((k) => {
+        if (k.startsWith(prefix)) coords.add(k.slice(prefix.length));
+      });
+      coords.forEach((coord) => {
+        const fullKey = `${prefix}${coord}`;
+        const cfg = next[fullKey];
+        if (!cfg) return;
+        const [r, c] = coord.split(",").map(Number);
+        const dirs: DirectionFlags = {
+          up: coords.has(`${r - 1},${c}`),
+          right: coords.has(`${r},${c + 1}`),
+          down: coords.has(`${r + 1},${c}`),
+          left: coords.has(`${r},${c - 1}`),
+        };
+        const areaType = cfg.areaType || pointTypeToAreaType(cfg.wcs?.point_type || cfg.pointType);
+        next[fullKey] = {
+          ...cfg,
+          directions: dirs,
+          imgName: getSelectedTileName(dirs, areaType),
+        };
+      });
+      return next;
+    });
+    setHasLayoutDirty(true);
+    notify.success("Đã tự động nối hướng đi giữa các ô kề nhau (bấm Lưu để ghi lên WCS).");
+  };
+
+  const handleApplySelectedCells = () => {
+    if (!isDraftVersion || !currentSubMap || selectedCells.size === 0) return;
+
+    let parsedDeviceAddr: Record<string, any> | null = null;
+    if (hasBinding && bindingDeviceAddr.trim()) {
+      try {
+        parsedDeviceAddr = JSON.parse(bindingDeviceAddr.trim());
+      } catch {
+        notify.error('Device Address phải là JSON hợp lệ (VD: {"zone":"FLOOR-A"}).');
+        return;
+      }
+    }
+
+    const prefix = `map_${currentSubMap.id}:`;
+    const areaType = pointTypeToAreaType(cellPointType);
+    const { cellMM } = getSubMapGridSpec(currentSubMap);
+    const zMM = (Math.max(1, currentSubMap.floor_no) - 1) * 1000;
+
+    setCanvasNodes((prev) => {
+      const next = { ...prev };
+      const selectedArr = Array.from(selectedCells);
+      selectedArr.forEach((cell) => {
+        const [r, c] = cell.split(",").map(Number);
+        const fullKey = `${prefix}${cell}`;
+        const existing = next[fullKey];
+        const autoCode = `${currentSubMap.code}-R${r + 1}C${c + 1}`;
+        const resolvedCode =
+          selectedArr.length === 1 && cellCode.trim()
+            ? cellCode.trim()
+            : existing?.code || autoCode;
+
+        const nextStation = hasStation
+          ? {
+              code:
+                selectedArr.length === 1 && stationCode.trim()
+                  ? stationCode.trim()
+                  : `ST-${resolvedCode}`,
+              station_type: stationType || "HANDOFF",
+              carry_mode: stationCarryMode || "CARRY_LOAD",
+              capacity: Math.max(1, Number(stationCapacity) || 1),
+            }
+          : null;
+
+        const nextBinding = hasBinding
+          ? {
+              location_code:
+                selectedArr.length === 1 && bindingLocCode.trim()
+                  ? bindingLocCode.trim()
+                  : resolvedCode,
+              location_type: bindingLocType,
+              binding_type: bindingType,
+              physical_slot_ref:
+                selectedArr.length === 1 && bindingSlotRef.trim()
+                  ? bindingSlotRef.trim()
+                  : resolvedCode,
+              station_code: bindingStationCode || nextStation?.code || undefined,
+              lane_code: bindingLaneCode.trim() || null,
+              depth_index: Math.max(1, Number(bindingDepth) || 1),
+              max_weight_kg: bindingMaxWeight.trim() ? Number(bindingMaxWeight.trim()) : null,
+              device_address: parsedDeviceAddr,
+            }
+          : null;
+
+        next[fullKey] = {
+          key: fullKey,
+          regionId: currentSubMap.area_id,
+          nodeType: currentIsFloorLayer ? "FLOOR" : "TOWER",
+          pointType: cellPointType,
+          name: nextBinding?.location_code || resolvedCode,
+          code: resolvedCode,
+          qrCode: nextBinding?.physical_slot_ref || "",
+          value: nextStation?.code || "",
+          areaType: existing?.areaType || areaType,
+          directions: { ...posDirections },
+          imgName: getSelectedTileName(posDirections, existing?.areaType || areaType),
+          isNew: false,
+          cellKeys: [cell],
+          nodeId: existing?.nodeId,
+          zoneId: existing?.zoneId,
+          x: (currentSubMap.origin_x_mm || 0) + c * cellMM,
+          y: (currentSubMap.origin_y_mm || 0) + r * cellMM,
+          z: zMM,
+          wcs: {
+            ...(existing?.wcs || {}),
+            point_type: cellPointType,
+            heading_deg: Number(cellHeading) || 0,
+            is_enabled: cellEnabled,
+            station: nextStation,
+            binding: nextBinding,
+          },
+        };
+      });
+      return next;
+    });
+
+    setHasLayoutDirty(true);
+    notify.success(`Đã cập nhật ${selectedCells.size} ô (bấm Lưu để ghi lên WCS).`);
+  };
+
+  const handleClearSelectedCells = () => {
+    if (!isDraftVersion || !currentSubMap || selectedCells.size === 0) return;
+    const prefix = `map_${currentSubMap.id}:`;
+    setCanvasNodes((prev) => {
+      const next = { ...prev };
+      selectedCells.forEach((cell) => delete next[`${prefix}${cell}`]);
+      return next;
+    });
+    setHasLayoutDirty(true);
+  };
+
+  const handleSaveFloorLayout = async () => {
+    if (!currentSubMap || !wcsSnapshot) return;
+    if (!isDraftVersion) {
+      notify.warning("Chỉ có thể lưu bản đồ ở phiên bản DRAFT.");
+      return;
+    }
+    setIsSaving(true);
+    try {
+      const existingEdges = wcsSnapshot.edges.filter((e) => e.sub_map_id === currentSubMap.id);
+      const existingNodes = wcsSnapshot.nodes.filter((n) => n.sub_map_id === currentSubMap.id);
+      const payload = serializeSubMapLayout(currentSubMap, savedNodes, existingEdges, existingNodes);
+      const res = await saveWcsSubMapLayout(currentSubMap.id, payload);
+      if (!res.ok) {
+        notify.error(res.error);
+        return;
+      }
+      notify.success(
+        `Đã lưu tầng ${currentSubMap.code} (${payload.nodes.length} node, ${payload.edges.length} cạnh, ${payload.stations.length} trạm, ${payload.bindings.length} vị trí).`,
+      );
+      setHasLayoutDirty(false);
+      setEditingId(null);
+      setSelectedCells(new Set());
+      refreshFloor();
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleFooterSave = () => {
+    if (activeTab === "grid") return handleSaveLayer();
+    return handleSaveFloorLayout();
+  };
+
+  const handleFooterCancel = () => {
+    discardUnsaved();
+    if (currentSubMap && wcsSnapshot) {
+      setFloorZones(buildZonesFromCanvasNodes(currentSubMap.id, savedNodes));
+    }
+    setEditingId(null);
+    setSelectedCells(new Set());
+  };
+
+  const stationLabelById = useMemo(() => {
+    const map = new Map<string, string>();
+    (wcsSnapshot?.stations || []).forEach((s) => {
+      const sm = wcsSubMaps.find((m) => m.id === s.sub_map_id);
+      map.set(s.id, sm ? `${s.code} (${sm.code})` : s.code);
+    });
+    return map;
+  }, [wcsSnapshot, wcsSubMaps]);
+
+  const stationSelectOptions = useMemo(
+    () =>
+      (wcsSnapshot?.stations || []).map((s) => ({
+        value: s.id,
+        label: `${stationLabelById.get(s.id) || s.code} · ${s.station_type}`,
+      })),
+    [wcsSnapshot, stationLabelById],
+  );
+
+  return (
+    <ModalThemeProvider>
+      <div className="flex flex-col bg-white rounded-[20px] min-h-full h-full font-inter relative overflow-y-auto lg:overflow-hidden">
+        {isLoading && (
+          <div className="absolute inset-0 z-[2000] flex items-center justify-center bg-white/70 backdrop-blur-[2px]">
+            <LoadingComponent />
+          </div>
+        )}
+
+        {/* TOP HEADER BAR (matching manual-snoul: Title + Version + Floor Selector + Copy button) */}
+        <div className="flex flex-wrap justify-between items-center gap-3 py-[14px] px-[15px] shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => router.push("/warehouse")}
+              className="flex items-center justify-center w-8 h-8 rounded-full hover:bg-gray-100 text-[#141416] hover:text-[#076EB8] transition-colors cursor-pointer shrink-0"
+              title="Quay lại danh sách kho"
+            >
+              <ArrowLeftOutlined className="text-[16px]" />
+            </button>
+            <p className="text-[16px] font-medium text-[#141416] truncate">
+              Thiết lập cấu hình kho{displayWarehouseName ? `: ${displayWarehouseName}` : ""}
+            </p>
+            {hasLayoutDirty && isDraftVersion && (
+              <Tag color="orange" className="!m-0">Chưa lưu</Tag>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {/* WCS Version selector + quick actions */}
+            <Select
+              size="middle"
+              style={{ width: 145, height: 35 }}
+              placeholder="Phiên bản"
+              value={currentVersionId || undefined}
+              onChange={(val) => setCurrentVersionId(val)}
+              options={wcsVersions.map((v) => ({
+                value: v.id,
+                label: `v${v.revision} · ${v.status}`,
+              }))}
             />
-            {(!towerAreaRegionId || areaRegionIds.size > 0) && <AddButton label="Thêm khu vực" onClick={() => {
-                if (editingId) saveAreaNodes(editingId, Array.from(selectedCells));
-                addArea(towerAreaRegionId || (areaRegionIds.size === 1 ? [...areaRegionIds][0] : ''));
-            }} />}
-        </div>
-    ) : null;
+            <Tooltip title="Tạo bản nháp (DRAFT) mới">
+              <Button
+                style={{ height: 35, borderRadius: 8 }}
+                icon={<PlusOutlined />}
+                loading={actionLoading === "draft"}
+                onClick={handleCreateDraft}
+              >
+                Nháp
+              </Button>
+            </Tooltip>
+            <Tooltip title="Kiểm tra hợp lệ bản đồ">
+              <Button
+                style={{ height: 35, borderRadius: 8 }}
+                icon={<CheckCircleOutlined />}
+                disabled={!currentVersionId}
+                loading={actionLoading === "validate"}
+                onClick={handleValidate}
+              />
+            </Tooltip>
+            <Tooltip title="Xuất bản (Publish)">
+              <Button
+                style={{ height: 35, borderRadius: 8 }}
+                icon={<CloudUploadOutlined />}
+                disabled={!currentVersionId || !isDraftVersion}
+                loading={actionLoading === "publish"}
+                onClick={handlePublish}
+              >
+                Xuất bản
+              </Button>
+            </Tooltip>
+            <Tooltip title="Export danh mục vị trí cho WMS">
+              <Button
+                style={{ height: 35, borderRadius: 8 }}
+                icon={<ExportOutlined />}
+                disabled={!currentVersionId}
+                loading={actionLoading === "export"}
+                onClick={handleExportLocations}
+              />
+            </Tooltip>
 
-    return (
-        <ModalThemeProvider>
-            <div className="flex flex-col bg-white rounded-[20px] h-full font-inter relative overflow-hidden">
-                {isLoading && (
-                    <div className="absolute inset-0 z-[2000] flex items-center justify-center bg-white/70 backdrop-blur-[2px] ">
-                        <LoadingComponent />
-                    </div>
-                )}
-                <div className="flex flex-row justify-between items-center py-[15px] px-[15px] pb-0 mb-[15px] shrink-0">
-                    <div className="flex items-center gap-2 min-w-0">
-                        <button
-                            type="button"
-                            onClick={() => router.push('/warehouse')}
-                            className="flex items-center justify-center w-8 h-8 rounded-full hover:bg-gray-100 text-[#141416] hover:text-[#076EB8] transition-colors cursor-pointer shrink-0"
-                            title="Quay lại danh sách kho"
-                        >
-                            <ArrowLeftOutlined className="text-[16px]" />
-                        </button>
-                        <div className="flex items-center gap-2.5 truncate">
-                            <p className="text-[16px] font-medium text-[#141416] truncate">
-                                Thiết lập cấu hình kho{displayWarehouseName ? `: ${displayWarehouseName}` : ''}
-                            </p>
-                        </div>
-                    </div>
+            <span className="text-gray-300">|</span>
 
-
-                </div>
-
-                <div className="flex flex-col lg:flex-row flex-1 min-h-0 border-t-[0.5px] border-[#D9D9D9] ">
-                    <div className={`flex flex-col  border-b lg:border-b-0 lg:border-r border-[#D9D9D9] pt-[10px] pr-[15px] pl-[15px] w-full lg:w-[440px] shrink-0 gap-[15px] relative h-full overflow-hidden`}>
-                        {/* chuyển tab ở cấu hình  */}
-                        <ConfigProvider
-                            theme={{
-                                components: {
-                                    Segmented: {
-                                        trackBg: "#FFFFFF",
-                                        itemColor: "#076EB8",
-                                        itemHoverBg: "transparent",
-                                        itemHoverColor: "#076EB8",
-                                        itemActiveBg: "#E6F3FC",
-                                        itemSelectedBg: "#076EB8",
-                                        itemSelectedColor: "#ffffff",
-                                        controlHeight: 36,
-                                        borderRadius: 100,
-                                        borderRadiusSM: 100,
-                                        borderRadiusXS: 100,
-                                    }
-                                }
-                            }}
-                        >
-                            <Segmented
-                                size="middle" shape="round" value={towerAreaRegionId ? 'module' : selectedTab}
-                                onChange={(val) => handleTabChange(val as TabKey)}
-                                options={getWarehouseConfigTabs(isManualWarehouse, ctx.mapView, viewMode)} block
-                                style={{ border: "0.5px solid #076EB8", borderRadius: 100, padding: 0, fontSize: 14 }}
-                                className="!h-[36px]"
-                            />
-                        </ConfigProvider>
-
-                        <div className="flex-1 mr-[-15px] flex flex-col gap-[15px] overflow-hidden min-h-0">
-                            {selectedTab === "grid" && (
-                                <OverlayScrollbarsComponent
-                                    defer
-                                    options={{ scrollbars: { visibility: 'auto', autoHide: 'leave' } }}
-                                    className="w-full max-h-[580px] lg:max-h-[calc(100vh-280px)]"
-                                >
-                                    <div className="flex flex-col gap-3 pr-[15px] pl-[1px] pb-4">
-                                        <div
-                                            className="rounded-[8px] overflow-hidden bg-white shadow-[0px_4px_4px_0px_rgba(0,0,0,0.05)]"
-                                            style={{ border: "0.5px solid #076EB8" }}
-                                        >
-                                            <div className="h-[40px] px-4 flex items-center justify-between bg-white">
-                                                <span className="font-semibold text-[#076EB8] text-[14px]">
-                                                    {whName || displayWarehouseName || "Thông tin kho"}
-                                                </span>
-                                            </div>
-                                            <div className="h-[0.5px] bg-[#076EB8] mx-4" />
-                                            <div className="flex flex-col gap-3 pt-3 pb-3 px-3 bg-[#F8FCFF]">
-                                                <FormRow label="Mã kho" required>
-                                                    <CustomInput
-                                                        className="!h-[32px] !text-[#484848] !rounded-[8px]"
-                                                        placeholder="Nhập mã kho"
-                                                        value={whCode}
-                                                        onChange={e => setWhCode(e.target.value)}
-                                                    />
-                                                </FormRow>
-                                                <FormRow label="Tên kho" required>
-                                                    <CustomInput
-                                                        className="!h-[32px] !text-[#484848] !rounded-[8px]"
-                                                        placeholder="Nhập tên kho"
-                                                        value={whName}
-                                                        onChange={e => setWhName(e.target.value)}
-                                                    />
-                                                </FormRow>
-                                                <FormRow label="Số dãy (Hàng)" required>
-                                                    <CustomNumberInput
-                                                        className="h-[32px] !rounded-[8px]"
-                                                        min={ctx.hasElevation ? minRequiredRows : 1}
-                                                        max={32767}
-                                                        placeholder="Nhập số hàng "
-                                                        value={gridRows ?? (ctx.hasElevation ? String(ctx.rows) : "")}
-                                                        onChange={(val) => setGridRows(val)}
-                                                        onBelowMin={(min) => notify.warning(`Số hàng không được nhỏ hơn ${min} (đang có dữ liệu trên bản đồ).`)}
-                                                    />
-                                                </FormRow>
-                                                <FormRow label="Số cột" required>
-                                                    <CustomNumberInput
-                                                        className="h-[32px] !rounded-[8px]"
-                                                        min={ctx.hasElevation ? minRequiredCols : 1}
-                                                        max={32767}
-                                                        placeholder="Nhập số cột "
-                                                        value={gridColumns ?? (ctx.hasElevation ? String(ctx.columns) : "")}
-                                                        onChange={(val) => setGridColumns(val)}
-                                                        onBelowMin={(min) => notify.warning(`Số cột không được nhỏ hơn ${min} (đang có dữ liệu trên bản đồ).`)}
-                                                    />
-                                                </FormRow>
-                                                <FormRow label="Số module kho">
-                                                    <CustomInput
-                                                        disabled
-                                                        className="!h-[32px] !text-[#484848] !rounded-[8px]"
-                                                        value={manualModuleCount}
-                                                    />
-                                                </FormRow>
-                                            </div>
-                                        </div>
-                                    </div>
-                                </OverlayScrollbarsComponent>
-                            )}
-
-                            {(selectedTab === "module" || towerAreaRegionId) && (
-                                <OverlayScrollbarsComponent
-                                    defer
-                                    options={{
-                                        scrollbars: {
-                                            visibility: 'hidden',
-                                        },
-                                    }}
-                                    className="w-full max-h-[580px] lg:max-h-[calc(100vh-280px)]"
-                                >
-
-                                    <div className="flex flex-col pr-[15px] pl-[1px] pb-4">
-                                        <Collapse
-                                            activeKey={moduleKeys}
-                                            onChange={(k) => setModuleKeys(k as string[])}
-                                            expandIcon={({ isActive }) => <DownOutlined rotate={isActive ? -180 : 0} style={{ color: "#076EB8", fontSize: 12 }} />}
-                                            expandIconPlacement="end" collapsible="header"
-                                            style={{ background: "transparent", border: "none" }}
-                                            styles={collapseStyles}
-                                            items={modules.map((mod, modIdx) => {
-                                                const modRegion = filteredRegions.find(f => f.moduleId === mod.id);
-                                                const regionNodesList = modRegion?.nodes || [];
-                                                const distinctRows = regionNodesList.length > 0 ? new Set(regionNodesList.map(k => Number(k.split(',')[0]))).size : 1;
-                                                const distinctCols = regionNodesList.length > 0 ? new Set(regionNodesList.map(k => Number(k.split(',')[1]))).size : 3;
-                                                const typeLabel = "Tháp";
-                                                const isEditingThisMod = Boolean(modRegion && editingId === modRegion.id);
-                                                const isPositionSectionOpen = modulePositionOpenMap[mod.id] ?? Boolean(mod.isNew);
-                                                const isModuleUnlocked = Boolean(mod.isNew) || unlockedModuleIds.has(mod.id);
-                                                const isModuleFieldsDisabled = Boolean(towerAreaRegionId) || !isModuleUnlocked;
-
-                                                const draft = towerDrafts[mod.id];
-                                                const updateDraft = (value: { levels?: number; cols?: number; anchor?: string }) => {
-                                                    setTowerDrafts(prev => ({ ...prev, [mod.id]: { ...prev[mod.id], ...value } }));
-                                                };
-                                                const clearDraft = () => {
-                                                    setTowerDrafts(prev => {
-                                                        const next = { ...prev };
-                                                        delete next[mod.id];
-                                                        return next;
-                                                    });
-                                                    setPickingTowerAnchor(current => current === mod.id ? null : current);
-                                                };
-                                                const applyTower = () => {
-                                                    const levels = draft?.levels ?? (regionNodesList.length ? distinctRows : 5);
-                                                    const targetCols = draft?.cols ?? (regionNodesList.length ? distinctCols : 3);
-                                                    if (!Number.isSafeInteger(levels) || levels < 1 || levels > 100) {
-                                                        notify.warning('Nhập số tầng từ 1 đến 100.');
-                                                        return;
-                                                    }
-                                                    if (!Number.isSafeInteger(targetCols) || targetCols < 1 || targetCols > 50) {
-                                                        notify.warning('Nhập số dãy từ 1 đến 50.');
-                                                        return;
-                                                    }
-                                                    if (!regionNodesList.length && !draft?.anchor) {
-                                                        notify.warning('Vui lòng chọn 1 ô trên bản đồ làm vị trí bắt đầu.');
-                                                        return;
-                                                    }
-                                                    const coordinates = regionNodesList.map(cell => cell.split(',').map(Number));
-                                                    let nextCells: string[];
-                                                    if (draft?.anchor) {
-                                                        const [row, column] = draft.anchor.split(',').map(Number);
-                                                        const baseRow = projectRow(row, ctx.rows, ctx.mapView);
-                                                        const cells = buildStandingTowerCells(column, baseRow, levels, ctx.rows, ctx.columns, targetCols);
-                                                        if (!cells) {
-                                                            notify.error('Không đủ ô phía trên hoặc bên phải vị trí bắt đầu.');
-                                                            return;
-                                                        }
-                                                        nextCells = cells.map(cell => {
-                                                            const [screenRow, col] = cell.split(',').map(Number);
-                                                            return `${projectRow(screenRow, ctx.rows, ctx.mapView)},${col}`;
-                                                        });
-                                                    } else {
-                                                        const columns = [...new Set(coordinates.map(([, col]) => col))];
-                                                        const minCol = Math.min(...columns);
-                                                        const rows = coordinates.map(([row]) => row);
-                                                        const base = Math.min(...rows) - 1;
-                                                        if (regionNodesList.length !== columns.length * (Math.max(...rows) - base)) {
-                                                            notify.warning('Bố trí hiện tại có ô trống giữa các tầng. Hãy chọn lại vị trí bắt đầu hoặc chỉnh trực tiếp trên lưới.');
-                                                            return;
-                                                        }
-                                                        if (base + levels >= ctx.rows || minCol + targetCols > ctx.columns) {
-                                                            notify.error('Không đủ hàng hoặc cột trên bản đồ cho cấu hình mới.');
-                                                            return;
-                                                        }
-                                                        nextCells = Array.from({ length: levels }, (_, index) =>
-                                                            Array.from({ length: targetCols }, (__, offset) => `${base + index + 1},${minCol + offset}`)).flat();
-                                                    }
-                                                    const occupied = new Set(regions.filter(region => region.id !== modRegion?.id).flatMap(region => region.nodes));
-                                                    if (nextCells.some(cell => occupied.has(cell))) {
-                                                        notify.error('Vùng tháp mới trùng với ô của module khác hoặc ô mặt sàn.');
-                                                        return;
-                                                    }
-                                                    saveRegionNodes(mod.id, nextCells);
-                                                    setEditingId(null);
-                                                    setSelectedCells(new Set());
-                                                    clearDraft();
-                                                };
-
-                                                return {
-                                                    key: mod.id,
-                                                    label: (
-                                                        <div className="flex items-center gap-2">
-                                                            <span className="font-semibold text-[#076EB8] text-[14px]">{mod.name || `Module ${modIdx + 1}`}</span>
-                                                            <span className="text-[11px] font-medium text-[#076EB8] bg-[#EEF6FF] border border-[#D6E8FA] px-2 py-0.5 rounded-full">
-                                                                {typeLabel}
-                                                            </span>
-                                                        </div>
-                                                    ),
-                                                    style: {
-                                                        marginBottom: 12,
-                                                        border: isEditingThisMod ? "1.5px solid #076EB8" : "0.5px solid #076EB8",
-                                                        borderRadius: "8px",
-                                                        overflow: "hidden",
-                                                        background: "#fff",
-                                                        boxShadow: "0px 4px 4px 0px rgba(0, 0, 0, 0.05)"
-                                                    },
-                                                    children: (
-                                                        <div id={`collapse-item-${mod.id}`}>
-                                                            <div className="h-[0.5px] bg-[#076EB8] mx-4" />
-                                                            <div className="flex flex-col gap-3 pt-3 pb-3 px-4 bg-white">
-                                                                <fieldset disabled={isModuleFieldsDisabled} className="flex min-w-0 flex-col gap-3">
-                                                                    <FormRow label="Mã module" required>
-                                                                        <CustomInput disabled placeholder="Nhập mã" className="!h-[32px] !text-[#54545499] !rounded-[8px]" value={mod.code} onChange={(e) => updateModule(mod.id, { code: e.target.value })} />
-                                                                    </FormRow>
-                                                                    <FormRow label="Tên module" required>
-                                                                        <CustomInput disabled={isModuleFieldsDisabled} placeholder="Nhập tên module" className={`!h-[32px] !rounded-[8px] ${isModuleFieldsDisabled ? '!text-[#54545499]' : '!text-[#484848]'}`} value={mod.name} onChange={(e) => updateModule(mod.id, { name: e.target.value })} />
-                                                                    </FormRow>
-                                                                    <FormRow label="Cấu hình" required>
-                                                                        <div className="grid grid-cols-2 gap-2">
-                                                                            <CustomNumberInput
-                                                                                disabled={isModuleFieldsDisabled}
-                                                                                className="h-[32px] !rounded-[8px]"
-                                                                                min={1}
-                                                                                max={100}
-                                                                                placeholder="Số tầng"
-                                                                                value={draft?.levels ?? (regionNodesList.length ? String(distinctRows) : "")}
-                                                                                onChange={(val) => {
-                                                                                    const parsed = parseInt(val, 10);
-                                                                                    updateDraft({ levels: Number.isNaN(parsed) ? undefined : parsed });
-                                                                                }}
-                                                                            />
-                                                                            <CustomNumberInput
-                                                                                disabled={isModuleFieldsDisabled}
-                                                                                className="h-[32px] !rounded-[8px]"
-                                                                                min={1}
-                                                                                max={50}
-                                                                                placeholder="Số dãy"
-                                                                                value={draft?.cols ?? (regionNodesList.length ? String(distinctCols) : "")}
-                                                                                onChange={(val) => {
-                                                                                    const parsed = parseInt(val, 10);
-                                                                                    updateDraft({ cols: Number.isNaN(parsed) ? undefined : parsed });
-                                                                                }}
-                                                                            />
-                                                                        </div>
-                                                                    </FormRow>
-                                                                    <FormRow label="Tải trọng (kg)">
-                                                                        <CustomNumberInput
-                                                                            disabled={isModuleFieldsDisabled}
-                                                                            min={0}
-                                                                            className="h-[32px] !rounded-[8px]"
-                                                                            placeholder="Tải trọng tối đa 1 ô (kg)"
-                                                                            value={mod.max_capacity_kg != null ? String(mod.max_capacity_kg) : ""}
-                                                                            onChange={(val) => updateModule(mod.id, { max_capacity_kg: val === "" ? null : Number(val) })}
-                                                                        />
-                                                                    </FormRow>
-                                                                    <FormRow label="IP PLC">
-                                                                        <CustomInput
-                                                                            disabled={isModuleFieldsDisabled}
-                                                                            placeholder="VD: 192.168.1.10"
-                                                                            maxLength={50}
-                                                                            className={`!h-[32px] !rounded-[8px] ${isModuleFieldsDisabled ? '!text-[#54545499]' : '!text-[#484848]'}`}
-                                                                            value={mod.plc_ip_address || ""}
-                                                                            onChange={(e) => updateModule(mod.id, { plc_ip_address: e.target.value })}
-                                                                        />
-                                                                    </FormRow>
-                                                                    <FormRow label="Trạng thái" required>
-                                                                        <Select
-                                                                            disabled={isModuleFieldsDisabled}
-                                                                            style={{ width: "100%", height: 32 }}
-                                                                            className={`!rounded-[8px] ${isModuleFieldsDisabled ? '!text-[#54545499] [&_.ant-select-selection-item]:!text-[#54545499]' : '!text-[#484848]'}`}
-                                                                            value={mod.status || "NEW"}
-                                                                            options={[
-                                                                                { label: "Mới tạo", value: "NEW" },
-                                                                                { label: "Đang sử dụng", value: "ACTIVE" },
-                                                                                { label: "Đang bảo trì", value: "INACTIVE" },
-                                                                            ]}
-                                                                            onChange={(v) => updateModule(mod.id, { status: v })}
-                                                                        />
-                                                                    </FormRow>
-                                                                </fieldset>
-                                                                <div className="rounded-[10px] border border-[#E5E7EB] bg-white p-3 flex flex-col gap-2.5">
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={() => setModulePositionOpenMap(prev => ({ ...prev, [mod.id]: !isPositionSectionOpen }))}
-                                                                        className="flex w-full items-center justify-between gap-2 text-left cursor-pointer"
-                                                                    >
-                                                                        <div className="flex items-center gap-2 min-w-0">
-                                                                            <img src="/svgMap/khuvucluutruvattu.svg" alt="module" className="w-[18px] h-[18px] shrink-0" />
-                                                                            <span className="text-[13px] font-semibold text-[#484848] truncate">Vị trí module trên bản đồ</span>
-                                                                        </div>
-                                                                        <DownOutlined rotate={isPositionSectionOpen ? 0 : -90} style={{ color: "#076EB8", fontSize: 12 }} />
-                                                                    </button>
-                                                                    {isPositionSectionOpen && (
-                                                                        <>
-                                                                            <p className="text-[12px] text-[#8C8C8C] -mt-1">
-                                                                                Chọn số tầng, số dãy và vị trí bắt đầu tương ứng trên bản đồ
-                                                                            </p>
-                                                                            <div className="rounded-lg border border-[#076EB8] bg-white p-2.5 flex flex-col gap-2">
-                                                                                <div className="flex items-center justify-between gap-2 text-[12px]">
-                                                                                    <span className="text-[#484848]">Vị trí bắt đầu:</span>
-                                                                                    <button
-                                                                                        type="button"
-                                                                                        onClick={() => setPickingTowerAnchor(current => current === mod.id ? null : mod.id)}
-                                                                                        className="font-semibold text-right text-[#076EB8] hover:underline cursor-pointer"
-                                                                                    >
-                                                                                        {draft?.anchor
-                                                                                            ? draft.anchor.split(',').map((value, index) => `${index === 0 ? 'Hàng' : 'Cột'} ${Number(value) + 1}`).join(', ')
-                                                                                            : pickingTowerAnchor === mod.id
-                                                                                                ? 'Đang chọn trên bản đồ...'
-                                                                                                : '(Chọn 1 ô trên bản đồ)'}
-                                                                                    </button>
-                                                                                </div>
-                                                                                <button
-                                                                                    type="button"
-                                                                                    onClick={applyTower}
-                                                                                    className="w-full h-[34px] rounded-lg flex items-center justify-center gap-1.5 text-[13px] font-medium transition-colors bg-[#076EB8] text-white hover:bg-[#065a96] cursor-pointer"
-                                                                                >
-                                                                                    <AppstoreOutlined className="text-[14px]" />
-                                                                                    <span>Thiết lập</span>
-                                                                                </button>
-                                                                            </div>
-                                                                            {regionNodesList.length > 0 ? (
-                                                                                <div className="rounded-lg border border-[#E5E7EB] bg-[#FAFAFA] p-2.5 flex flex-col gap-1.5">
-                                                                                    <span className="text-[12px] text-[#484848] font-medium">
-                                                                                        Đã thiết lập: {regionNodesList.length} vị trí
-                                                                                    </span>
-                                                                                    <SelectedCellsTags
-                                                                                        cells={regionNodesList}
-                                                                                        canRemove={false}
-                                                                                        onRemove={() => { }}
-                                                                                    />
-                                                                                </div>
-                                                                            ) : (
-                                                                                <div className="rounded-lg border border-dashed border-[#D9D9D9] bg-[#FAFAFA] px-3 py-3.5 text-center text-[12px] italic text-[#8C8C8C]">
-                                                                                    Chưa có vị trí nào được tạo. Chọn 1 ô trên bản đồ và nhấn &quot;Thiết lập&quot;.
-                                                                                </div>
-                                                                            )}
-                                                                        </>
-                                                                    )}
-                                                                </div>
-                                                                <div className="flex flex-col gap-3 border-t border-[#E5E7EB] pt-2.5">
-                                                                    <button type="button"
-                                                                        aria-expanded={Boolean(towerAreaRegionId && towerAreaRegionId === modRegion?.id)}
-                                                                        onClick={() => {
-                                                                            if (towerAreaRegionId && towerAreaRegionId === modRegion?.id) {
-                                                                                handleTabChange('module');
-                                                                                return;
-                                                                            }
-                                                                            if (towerAreaRegionId && areas.some(area => area.isNew || area.isModified)) {
-                                                                                notify.warning('Hãy lưu khu vực đang chỉnh trước khi mở module khác.');
-                                                                                return;
-                                                                            }
-                                                                            if (!modRegion?.nodes.length || regions.some(region => region.isNew || region.isModified) ||
-                                                                                modules.some(module => module.isModified) || Object.keys(towerDrafts).length) {
-                                                                                notify.warning('Hãy lưu bố trí module trước khi cấu hình khu vực.');
-                                                                                return;
-                                                                            }
-                                                                            setTowerAreaRegionId(modRegion.id);
-                                                                            setEditingId(null);
-                                                                            setSelectedCells(new Set());
-                                                                            setInitialEditingKeys(new Set());
-                                                                            setActiveTab('area');
-                                                                        }}
-                                                                        className="flex w-full items-center justify-between text-left text-[13px] font-semibold text-[#076EB8]">
-                                                                        <span>Cấu hình khu vực thuộc module</span>
-                                                                        <DownOutlined rotate={towerAreaRegionId && towerAreaRegionId === modRegion?.id ? 0 : -90} />
-                                                                    </button>
-                                                                    {towerAreaRegionId && towerAreaRegionId === modRegion?.id && areaEditor}
-                                                                </div>
-                                                                <fieldset disabled={Boolean(towerAreaRegionId)} className="flex items-center justify-center gap-3 pt-1 disabled:opacity-50">
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={() => {
-                                                                            if (unlockedModuleIds.has(mod.id)) {
-                                                                                setUnlockedModuleIds(prev => {
-                                                                                    const next = new Set(prev);
-                                                                                    next.delete(mod.id);
-                                                                                    return next;
-                                                                                });
-                                                                                setPickingTowerAnchor(current => current === mod.id ? null : current);
-                                                                                if (modRegion && editingId === modRegion.id) {
-                                                                                    saveRegionNodes(modRegion.id, Array.from(selectedCells));
-                                                                                    setEditingId(null);
-                                                                                    setSelectedCells(new Set());
-                                                                                    setInitialEditingKeys(new Set());
-                                                                                }
-                                                                            } else {
-                                                                                setUnlockedModuleIds(prev => {
-                                                                                    const next = new Set(prev);
-                                                                                    next.add(mod.id);
-                                                                                    return next;
-                                                                                });
-                                                                                if (modRegion) {
-                                                                                    handleEdit(modRegion.id, modRegion.nodes);
-                                                                                } else {
-                                                                                    selectModuleRegion(mod.id);
-                                                                                }
-                                                                            }
-                                                                        }}
-                                                                        className={`border-none p-1 rounded-full transition-all cursor-pointer hover:scale-110 active:scale-95 ${(isEditingThisMod || (!mod.isNew && isModuleUnlocked)) ? "bg-[#dcedf8]" : "bg-transparent"}`}
-                                                                        title={isModuleUnlocked ? "Khóa chỉnh sửa module" : "Chỉnh sửa module"}
-                                                                    >
-                                                                        <img src="/svgMap/updatewarehouse.svg" alt="edit" className="w-[26px] h-[26px]" />
-                                                                    </button>
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={() => {
-                                                                            if (mod.isNew && regionNodesList.length === 0) {
-                                                                                removeModule(mod.id);
-                                                                            } else {
-                                                                                setConfirmModal({
-                                                                                    open: true,
-                                                                                    title: 'Xác nhận xóa module',
-                                                                                    content: `Bạn có chắc chắn muốn xóa ${mod.name || mod.code} không? Nhấn "Lưu" để áp dụng lên hệ thống.`,
-                                                                                    onConfirm: () => {
-                                                                                        removeModule(mod.id);
-                                                                                        setConfirmModal(prev => ({ ...prev, open: false }));
-                                                                                    },
-                                                                                });
-                                                                            }
-                                                                        }}
-                                                                        className="border-none p-1 bg-transparent rounded-full transition-all cursor-pointer hover:scale-110 active:scale-95"
-                                                                        title="Xóa module"
-                                                                    >
-                                                                        <img src="/svgMap/deletewarehouse.svg" alt="delete" className="w-[26px] h-[26px]" />
-                                                                    </button>
-                                                                </fieldset>
-                                                            </div>
-                                                        </div>
-                                                    ),
-                                                };
-                                            })}
-                                        />
-                                        {!towerAreaRegionId && (
-                                            <AddButton label="Thêm module" onClick={() => {
-                                                const newId = addModule();
-                                                setModuleKeys(prev => [...prev, newId]);
-                                            }} />
-                                        )}
-                                    </div>
-                                </OverlayScrollbarsComponent>
-                            )}
-
-                            {activeTab === "area" && !towerAreaRegionId && (
-                                <OverlayScrollbarsComponent defer className="w-full max-h-[580px] lg:max-h-[calc(100vh-280px)]">
-                                    {areaEditor}
-                                </OverlayScrollbarsComponent>
-                            )}
-                            <OverlayScrollbarsComponent
-                                defer
-                                options={{
-                                    scrollbars: {
-                                        visibility: 'hidden',
-                                    },
-                                }}
-                                className="w-full max-h-[580px] lg:max-h-[calc(100vh-280px)]"
-                            >
-                                {activeTab === "position" && (
-
-                                    <div className="pr-[15px]">
-                                        <div className="flex flex-col gap-4 bg-white p-4 rounded-lg" style={{ border: "0.5px solid #076EB8" }}>
-                                            <span className="text-[14px] font-semibold text-[#076EB8]">Cấu hình vị trí và hướng di chuyển</span>
-                                            <FormRow label="Vị trí" required>
-                                                {selectedCells.size ? (
-                                                    <SelectedCellsTags
-                                                        cells={Array.from(selectedCells)}
-                                                        canRemove
-                                                        onRemove={(cell) => {
-                                                            const next = new Set(selectedCells);
-                                                            next.delete(cell);
-                                                            setSelectedCells(next);
-                                                        }}
-                                                    />
-                                                ) : (
-                                                    <CustomInput
-                                                        disabled
-                                                        className="!h-[32px] !rounded-[8px] !bg-white !text-[#54545499]"
-                                                        placeholder="Quét chọn vị trí trên bản đồ"
-                                                        value=""
-                                                    />
-                                                )}
-                                            </FormRow>
-                                            <FormRow label="Chức năng">
-                                                <CustomInput
-                                                    disabled
-                                                    className="!h-[32px] !text-[#54545499] !rounded-[8px]"
-                                                    placeholder="Chưa gán khu vực"
-                                                    value={areas.find(a => a.nodes.includes(Array.from(selectedCells)[0]))?.name || ''}
-                                                />
-                                            </FormRow>
-                                            <FormRow label="Mã node">
-                                                <CustomInput disabled value={savedNodes[`map_${currentMapScopeId}:${Array.from(selectedCells)[0]}`]?.code || ''} />
-                                            </FormRow>
-                                            <FormRow label="Tên vị trí" required>
-                                                <CustomInput disabled={!isSingleSelect} value={posName} onChange={e => setPosName(e.target.value)} placeholder="Nhập tên vị trí" />
-                                            </FormRow>
-                                            <FormRow label="Giá trị điều phối">
-                                                <CustomInput disabled={!isSingleSelect} value={nodeValue} maxLength={255} onChange={e => setNodeValue(e.target.value)} placeholder="Mã điểm theo hệ thống thiết bị" />
-                                            </FormRow>
-                                            <FormRow label="QR / Mã nhận diện">
-                                                <CustomInput disabled={!isSingleSelect} value={posQrCode} maxLength={255} onChange={e => setPosQrCode(e.target.value)} />
-                                            </FormRow>
-                                            <FormRow label="Hướng đi tiếp">
-                                                <Select
-                                                    disabled={selectedCells.size === 0}
-                                                    mode="multiple"
-                                                    style={{ minHeight: 32 }}
-                                                    className="w-full !min-h-[32px] [&_.ant-select-selector]:!min-h-[32px] [&_.ant-select-selector]:!py-0 [&_.ant-select-selection-item]:!h-[22px] [&_.ant-select-selection-item]:!leading-[20px]"
-                                                    placeholder="Không có hướng đi tiếp"
-                                                    value={Object.entries(posDirections).filter(([, value]) => value).map(([key]) => key)}
-                                                    options={[{ value: 'up', label: 'Trên ↑' }, { value: 'right', label: 'Phải →' }, { value: 'down', label: 'Dưới ↓' }, { value: 'left', label: 'Trái ←' }]}
-                                                    onChange={(values: string[]) => setPosDirections({ up: values.includes('up'), right: values.includes('right'), down: values.includes('down'), left: values.includes('left') })}
-                                                />
-                                            </FormRow>
-                                            {/* <p className="text-[12px] text-gray-500">
-                                                {isMultiSelect
-                                                    ? `Đang chọn ${selectedCells.size} ô: Bấm Lưu sẽ cập nhật hàng loạt hướng đi tiếp cho tất cả các ô đã chọn.`
-                                                    : 'Hướng được phép đi tiếp từ node. Bỏ chọn tất cả không thay đổi chức năng của vị trí.'}
-                                            </p> */}
-                                            {isSingleSelect && allLocations.some(l => l.node_id === savedNodes[`map_${currentMapScopeId}:${Array.from(selectedCells)[0]}`]?.nodeId && l.location_scope !== 'FLOOR') && <>
-                                                <FormRow label="Bên chứa" required><CustomInput value={sideCode} onChange={e => setSideCode(e.target.value)} /></FormRow>
-                                                <FormRow label="Mức khay" required><CustomInput type="number" min={1} value={levelNumber} onChange={e => setLevelNumber(e.target.value)} /></FormRow>
-                                            </>}
-                                            {isSingleSelect && <FormRow label="Hình ảnh">
-                                                <img className="w-12 h-12" src={`/svgMap/${positionPreviewImg || 'node.svg'}`} alt="Hướng di chuyển" />
-                                            </FormRow>}
-                                        </div>
-                                    </div>
-                                )}
-                            </OverlayScrollbarsComponent>
-                        </div>
-
-                        <div className="pt-2 pb-2 bg-white shrink-0 border-t border-[#f0f0f0]">
-                            <ModalActionButtons
-                                onClose={handleCancel}
-                                onSubmit={handleSave}
-                                isSubmitting={isSaving}
-                                cancelText="Hủy"
-                                submitText="Lưu"
-                                className="!mt-0"
-                            />
-                        </div>
-                    </div>
-
-                    {showMap && (
-                        <div className="flex flex-col w-full h-[550px] lg:h-full lg:flex-1 min-w-0 max-h-[calc(100vh-180px)] lg:max-h-none mt-6 lg:mt-0 p-4 lg:p-0">
-                            {ctx.hasElevation ? <WarehouseMap allowUnassignedAreaCells={activeTab === 'area' && !towerAreaRegionId} allowedAreaRegions={activeTab === 'area' ? areaRegionIds : undefined} pendingAnchors={selectedTab === 'module' ? Object.values(towerDrafts).flatMap(draft => draft.anchor ? [draft.anchor] : []) : undefined} onRegionClick={selectedTab === 'module' ? (regionId) => {
-                                const moduleId = regions.find(f => f.id === regionId)?.moduleId || regionId;
-                                if (moduleKeys.includes(moduleId)) {
-                                    setModuleKeys([]);
-                                    if (editingId === regionId) {
-                                        setEditingId(null);
-                                        setSelectedCells(new Set());
-                                        setInitialEditingKeys(new Set());
-                                    }
-                                    return true;
-                                }
-                                setModuleKeys([moduleId]);
-                                setTimeout(() => {
-                                    const element = document.getElementById(`collapse-item-${moduleId}`);
-                                    if (element) element.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                                }, 150);
-                                return false;
-                            } : undefined} onAreaClick={activeTab === 'area' ? (areaId) => {
-                                const area = filteredAreas.find(a => a.id === areaId);
-                                if (!area) return false;
-                                const isUnlocked = Boolean(area.isNew) || unlockedAreaIds.has(areaId);
-                                if (isUnlocked) return false;
-                                if (areaKeys.includes(areaId)) {
-                                    setAreaKeys([]);
-                                    if (editingId === areaId) {
-                                        setEditingId(null);
-                                        setSelectedCells(new Set());
-                                        setInitialEditingKeys(new Set());
-                                    }
-                                    return true;
-                                }
-                                setAreaKeys([areaId]);
-                                setEditingId(areaId);
-                                setSelectedCells(new Set(area.nodes));
-                                setInitialEditingKeys(new Set(area.nodes));
-                                setTimeout(() => {
-                                    const element = document.getElementById(`collapse-item-${areaId}`);
-                                    if (element) element.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                                }, 150);
-                                return true;
-                            } : undefined} onRequirePickAnchor={selectedTab === 'module' && !pickingTowerAnchor ? () => {
-                                notify.warning('Vui lòng nhấn "(Chọn 1 ô trên bản đồ)" trước khi chọn vị trí trên bản đồ.');
-                            } : undefined} onPickCell={selectedTab === 'module' && pickingTowerAnchor ? cell => {
-                                const moduleId = pickingTowerAnchor;
-                                setTowerDrafts(prev => {
-                                    const current = prev[moduleId];
-                                    if (current?.anchor === cell) {
-                                        const { anchor: _removed, ...rest } = current;
-                                        const next = { ...prev };
-                                        if (Object.keys(rest).length === 0) delete next[moduleId];
-                                        else next[moduleId] = rest;
-                                        return next;
-                                    }
-                                    return { ...prev, [moduleId]: { ...current, anchor: cell } };
-                                });
-                            } : undefined} /> : <div className="w-full h-full bg-white rounded-xl" />}
-                        </div>
-                    )}
-                </div>
-
-
-
-                <ModalConfirmDelete
-                    open={confirmModal.open}
-                    onClose={() => setConfirmModal(prev => ({ ...prev, open: false }))}
-                    onConfirm={confirmModal.onConfirm}
-                    title={confirmModal.title}
-                    content={confirmModal.content}
-                />
-
-                <style jsx global>{`
-            `}</style>
-            </div>
-        </ModalThemeProvider>
-    );
-}
-
-function FormRow({ label, required, children }: { label: string; required?: boolean; children: React.ReactNode }) {
-    return (
-        <div className="flex flex-row items-center gap-2 ">
-            <p className="text-[#000000] text-[14px] font-normal min-w-[120px] pt-[2px]">{label}{required && <span className="text-red-500"> *</span>}</p>
-            <div className="flex-1 min-w-0">{children}</div>
-        </div>
-    );
-}
-
-function CounterInput({
-    value,
-    onChange,
-    placeholder,
-    disabled = false,
-    min = 1,
-    max = 999,
-}: {
-    value?: number | string;
-    onChange?: (val: number) => void;
-    placeholder?: string;
-    disabled?: boolean;
-    min?: number;
-    max?: number;
-}) {
-    return (
-        <div
-            className={`flex w-full rounded-[8px] border border-[#d9d9d9] transition-all overflow-hidden ${disabled ? "bg-[rgba(0,0,0,0.04)] cursor-not-allowed" : "bg-white"}`}
-            style={{ height: 32 }}
-        >
-            <input
-                disabled={disabled}
-                inputMode="numeric"
-                value={value !== undefined && value !== null ? value : ""}
-                onChange={(e) => {
-                    if (disabled) return;
-                    const raw = e.target.value;
-                    if (raw === "" || /^\d*$/.test(raw)) {
-                        const parsed = parseInt(raw, 10);
-                        if (!Number.isNaN(parsed)) onChange?.(parsed);
-                    }
+            {/* Floor Selector Dropdown (exact manual-snoul style!) */}
+            <ConfigProvider
+              theme={{
+                components: {
+                  Select: { colorText: "#076EB8" },
+                },
+              }}
+            >
+              <CustomSelect
+                value={currentMapScopeId || undefined}
+                placeholder="Chọn tầng / lớp"
+                onChange={(val: string) => {
+                  setCurrentMapScopeId(val);
+                  setEditingId(null);
+                  setSelectedCells(new Set());
                 }}
-                placeholder={placeholder}
-                className="w-full h-full px-2.5 bg-transparent text-[14px] text-[#484848] outline-none disabled:text-[#484848] disabled:cursor-not-allowed"
-            />
-            <div className={`flex flex-col border-l border-[#d9d9d9] w-[22px] shrink-0 ${disabled ? "pointer-events-none" : ""}`}>
-                <button
-                    type="button"
-                    disabled={disabled}
-                    onClick={() => onChange?.(Math.min(max, (Number(value) || 0) + 1))}
-                    className="flex-1 flex items-center justify-center min-h-0 border-b border-[#d9d9d9] hover:bg-gray-100 cursor-pointer"
-                >
-                    <UpOutlined style={{ fontSize: 9, color: disabled ? "#bfbfbf" : "#484848" }} />
-                </button>
-                <button
-                    type="button"
-                    disabled={disabled}
-                    onClick={() => onChange?.(Math.max(min, (Number(value) || 0) - 1))}
-                    className="flex-1 flex items-center justify-center min-h-0 hover:bg-gray-100 cursor-pointer"
-                >
-                    <DownOutlined style={{ fontSize: 9, color: disabled ? "#bfbfbf" : "#484848" }} />
-                </button>
-            </div>
+                options={wcsSubMaps.map((sm) => ({
+                  value: sm.id,
+                  label: sm.attributes?.label || `${isFloorLayer(sm) ? "Mặt sàn" : `Tầng ${sm.floor_no}`} (${sm.code})`,
+                }))}
+                style={{
+                  width: 210,
+                  height: 35,
+                  border: "0.5px solid #076EB8",
+                  color: "#076EB8",
+                  borderRadius: "8px",
+                }}
+              />
+            </ConfigProvider>
+
+            {/* Copy Floor Button (exact manual-snoul style!) */}
+            <Button
+              disabled={!isDraftVersion || wcsSubMaps.length < 2 || !currentSubMap}
+              onClick={() => setCopyModalVisible(true)}
+              icon={<CopyOutlined />}
+              style={{
+                height: 35,
+                borderRadius: 8,
+                border: "0.5px solid #076EB8",
+                backgroundColor: "#076EB8",
+              }}
+              type="primary"
+            >
+              Sao chép
+            </Button>
+          </div>
         </div>
-    );
+
+        {/* MAIN SPLIT LAYOUT (matching manual-snoul) */}
+        <div className="flex flex-col lg:flex-row flex-1 min-h-0 border-t-[0.5px] border-[#D9D9D9]">
+          {/* LEFT SIDEBAR */}
+          <div className="flex flex-col border-b lg:border-b-0 lg:border-r border-[#D9D9D9] pt-[12px] px-[15px] w-full lg:w-[460px] shrink-0 gap-[12px] relative h-auto lg:h-full overflow-hidden">
+            {/* Segmented Tabs (matching manual-snoul rounded pills) */}
+            <ConfigProvider
+              theme={{
+                components: {
+                  Segmented: {
+                    trackBg: "#fff",
+                    itemColor: "#076EB8",
+                    itemHoverBg: "#EAF6FF",
+                    itemHoverColor: "#076EB8",
+                    itemActiveBg: "#D2E9FF",
+                    itemSelectedBg: "#076EB8",
+                    itemSelectedColor: "white",
+                    colorPrimaryBorder: "#076EB8",
+                    controlHeight: 35,
+                  },
+                },
+              }}
+            >
+              <Segmented
+                size="middle"
+                shape="round"
+                value={activeTab}
+                onChange={(val) => {
+                  setEditingId(null);
+                  setSelectedCells(new Set());
+                  setActiveTab(val as TabKey);
+                }}
+                options={[
+                  { value: "grid", label: "Tầng" },
+                  { value: "area", label: "Khu vực" },
+                  { value: "position", label: "Vị trí" },
+                ]}
+                block
+                style={{ border: "0.5px solid #076EB8", padding: 0, fontSize: 14 }}
+                className="!h-[35px] shrink-0"
+              />
+            </ConfigProvider>
+
+            {/* Scrollable Body */}
+            <div className="flex-1 min-h-0 overflow-hidden">
+              <OverlayScrollbarsComponent
+                defer
+                options={{ scrollbars: { autoHide: "leave", autoHideDelay: 400 } }}
+                style={{ height: "100%" }}
+              >
+                <div className="pb-4 pr-1 space-y-3">
+                  {/* TAB 1: TẦNG (Quản lý từng tầng / Mặt sàn) */}
+                  {activeTab === "grid" && (
+                    <div className="space-y-3">
+                      <div
+                        className="p-3 rounded-[8px] bg-white space-y-2.5"
+                        style={{
+                          border: "0.5px solid #076EB8",
+                          boxShadow: "0px 4px 4px 0px rgba(0, 0, 0, 0.05)",
+                        }}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-[14px] font-medium text-[#076EB8]">
+                            Thông tin tầng / lớp
+                          </span>
+                          {isDraftVersion && (
+                            <Space size={4}>
+                              <Button
+                                size="small"
+                                type="link"
+                                className="!px-1 !text-[#059669]"
+                                onClick={() => prepareNewLayerForm("FLOOR")}
+                              >
+                                + Mặt sàn
+                              </Button>
+                              <Button
+                                size="small"
+                                type="link"
+                                className="!px-1"
+                                onClick={() => prepareNewLayerForm("LEVEL")}
+                              >
+                                + Tầng mới
+                              </Button>
+                            </Space>
+                          )}
+                        </div>
+
+                        <FormRow label="Loại lớp">
+                          <Segmented
+                            size="small"
+                            block
+                            disabled={!isDraftVersion}
+                            value={layerForm.layerKind}
+                            onChange={(v) =>
+                              setLayerForm((p) => ({ ...p, layerKind: v as "FLOOR" | "LEVEL" }))
+                            }
+                            options={[
+                              { value: "FLOOR", label: "Mặt sàn (Floor)" },
+                              { value: "LEVEL", label: "Tầng (Level)" },
+                            ]}
+                          />
+                        </FormRow>
+                        <FormRow label="Mã tầng" required>
+                          <CustomInput
+                            disabled={!isDraftVersion}
+                            className="!h-[35px] !rounded-[8px]"
+                            value={layerForm.code}
+                            onChange={(e) => setLayerForm((p) => ({ ...p, code: e.target.value }))}
+                            placeholder="VD: FLOOR-01 hoặc L01"
+                          />
+                        </FormRow>
+                        <FormRow label="Tên tầng">
+                          <CustomInput
+                            disabled={!isDraftVersion}
+                            className="!h-[35px] !rounded-[8px]"
+                            value={layerForm.label}
+                            onChange={(e) => setLayerForm((p) => ({ ...p, label: e.target.value }))}
+                            placeholder="VD: Mặt sàn / Tầng 1"
+                          />
+                        </FormRow>
+                        <FormRow label="Số hàng × cột">
+                          <div className="flex gap-2">
+                            <Input
+                              type="number"
+                              min={1}
+                              max={200}
+                              disabled={!isDraftVersion}
+                              value={layerForm.rows}
+                              onChange={(e) =>
+                                setLayerForm((p) => ({
+                                  ...p,
+                                  rows: Math.max(1, Number(e.target.value) || 1),
+                                }))
+                              }
+                              addonBefore="H"
+                            />
+                            <Input
+                              type="number"
+                              min={1}
+                              max={200}
+                              disabled={!isDraftVersion}
+                              value={layerForm.cols}
+                              onChange={(e) =>
+                                setLayerForm((p) => ({
+                                  ...p,
+                                  cols: Math.max(1, Number(e.target.value) || 1),
+                                }))
+                              }
+                              addonBefore="C"
+                            />
+                          </div>
+                        </FormRow>
+                        <FormRow label="Tầng / Ô (mm)">
+                          <div className="flex gap-2">
+                            <Input
+                              type="number"
+                              min={1}
+                              disabled={!isDraftVersion}
+                              value={layerForm.floor_no}
+                              onChange={(e) =>
+                                setLayerForm((p) => ({
+                                  ...p,
+                                  floor_no: Math.max(1, Number(e.target.value) || 1),
+                                }))
+                              }
+                              addonBefore="T"
+                            />
+                            <Input
+                              type="number"
+                              min={100}
+                              step={100}
+                              disabled={!isDraftVersion}
+                              value={layerForm.cell_mm}
+                              onChange={(e) =>
+                                setLayerForm((p) => ({
+                                  ...p,
+                                  cell_mm: Math.max(100, Number(e.target.value) || 1200),
+                                }))
+                              }
+                              addonAfter="mm"
+                            />
+                          </div>
+                        </FormRow>
+                        <FormRow label="Hệ tọa độ">
+                          <Select
+                            disabled={!isDraftVersion}
+                            className="w-full"
+                            value={layerForm.coordinate_system}
+                            onChange={(v) => setLayerForm((p) => ({ ...p, coordinate_system: v }))}
+                            options={COORD_SYSTEM_OPTIONS}
+                          />
+                        </FormRow>
+                      </div>
+
+                      <div className="text-[13px] font-medium text-[#374151]">
+                        Danh sách tầng ({wcsSubMaps.length})
+                      </div>
+                      <div className="space-y-2">
+                        {wcsSubMaps.map((sm) => {
+                          const spec = getSubMapGridSpec(sm);
+                          const isFloor = isFloorLayer(sm);
+                          const isCurrent = sm.id === currentMapScopeId;
+                          return (
+                            <div
+                              key={sm.id}
+                              onClick={() => setCurrentMapScopeId(sm.id)}
+                              className={`p-2.5 rounded-[8px] border cursor-pointer flex items-center justify-between gap-2 ${
+                                isCurrent
+                                  ? "border-[#076EB8] bg-[#EAF6FF]"
+                                  : "border-[#e5e7eb] bg-white hover:border-[#076EB8]/50"
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <Tag color={isFloor ? "green" : "blue"} className="!m-0 !text-[10px]">
+                                    {isFloor ? "Mặt sàn" : `Tầng ${sm.floor_no}`}
+                                  </Tag>
+                                  <span className="text-[13px] font-medium text-[#076EB8] truncate">
+                                    {sm.attributes?.label || sm.code}
+                                  </span>
+                                </div>
+                                <div className="text-[11px] text-[#6b7280] mt-0.5">
+                                  {sm.code} · {spec.rows}×{spec.cols} ({spec.cellMM}mm)
+                                </div>
+                              </div>
+                              {isDraftVersion && (
+                                <Button
+                                  size="small"
+                                  type="text"
+                                  danger
+                                  icon={<DeleteOutlined />}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleDeleteLayer(sm.id, sm.code);
+                                  }}
+                                />
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {/* Collapsible Cross-Floor Links */}
+                      <Collapse
+                        size="small"
+                        expandIcon={({ isActive }) => (
+                          <DownOutlined rotate={isActive ? -180 : 0} style={{ fontSize: 11 }} />
+                        )}
+                        items={[
+                          {
+                            key: "links",
+                            label: (
+                              <span className="text-[12px] font-medium text-[#076EB8] flex items-center gap-1.5">
+                                <LinkOutlined />
+                                Liên kết giữa các tầng ({wcsSnapshot?.topology_links.length || 0})
+                              </span>
+                            ),
+                            children: (
+                              <div className="space-y-2">
+                                {isDraftVersion && (
+                                  <div className="space-y-1.5">
+                                    <Select
+                                      size="small"
+                                      showSearch
+                                      optionFilterProp="label"
+                                      className="w-full"
+                                      placeholder="Trạm đi"
+                                      value={linkForm.from_station_id || undefined}
+                                      onChange={(v) =>
+                                        setLinkForm((p) => ({ ...p, from_station_id: v }))
+                                      }
+                                      options={stationSelectOptions}
+                                    />
+                                    <Select
+                                      size="small"
+                                      showSearch
+                                      optionFilterProp="label"
+                                      className="w-full"
+                                      placeholder="Trạm đến"
+                                      value={linkForm.to_station_id || undefined}
+                                      onChange={(v) =>
+                                        setLinkForm((p) => ({ ...p, to_station_id: v }))
+                                      }
+                                      options={stationSelectOptions}
+                                    />
+                                    <div className="flex gap-1.5">
+                                      <Select
+                                        size="small"
+                                        className="flex-1"
+                                        value={linkForm.link_type}
+                                        onChange={(v) =>
+                                          setLinkForm((p) => ({ ...p, link_type: v }))
+                                        }
+                                        options={LINK_TYPE_OPTIONS}
+                                      />
+                                      <Button
+                                        size="small"
+                                        type="primary"
+                                        onClick={handleAddTopologyLink}
+                                        className="!bg-[#076EB8]"
+                                      >
+                                        Nối
+                                      </Button>
+                                    </div>
+                                  </div>
+                                )}
+                                <div className="space-y-1 max-h-[140px] overflow-y-auto">
+                                  {(wcsSnapshot?.topology_links || []).map((lk) => (
+                                    <div
+                                      key={lk.id}
+                                      className="px-2 py-1 rounded border border-gray-100 bg-[#fafcff] flex items-center justify-between gap-1 text-[11px]"
+                                    >
+                                      <span className="truncate text-[#374151]">
+                                        <b>{stationLabelById.get(lk.from_station_id) || lk.from_station_id}</b>{" "}
+                                        {lk.bidirectional ? "⇄" : "→"}{" "}
+                                        <b>{stationLabelById.get(lk.to_station_id) || lk.to_station_id}</b>
+                                      </span>
+                                      {isDraftVersion && (
+                                        <Button
+                                          size="small"
+                                          type="text"
+                                          danger
+                                          icon={<DeleteOutlined />}
+                                          onClick={() => handleDeleteTopologyLink(lk.id)}
+                                        />
+                                      )}
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            ),
+                          },
+                        ]}
+                      />
+                    </div>
+                  )}
+
+                  {/* TAB 2: KHU VỰC (EXACT manual-snoul Collapse Cards!) */}
+                  {activeTab === "area" && (
+                    <div className="flex flex-col gap-3">
+                      <Collapse
+                        activeKey={zoneCollapseKeys}
+                        onChange={(k) => setZoneCollapseKeys(k as string[])}
+                        expandIcon={({ isActive }) => (
+                          <DownOutlined
+                            rotate={isActive ? -180 : 0}
+                            style={{ color: "#076EB8", fontSize: 12 }}
+                          />
+                        )}
+                        expandIconPlacement="end"
+                        collapsible="header"
+                        style={{ background: "transparent", border: "none" }}
+                        styles={collapseStyles}
+                        items={floorZones.map((zone, idx) => {
+                          const isEditingThis = editingId === zone.id;
+                          const matchedPreset =
+                            ZONE_TYPE_PRESETS.find(
+                              (p) =>
+                                p.pointType === zone.pointType && p.areaType === zone.areaType,
+                            ) || ZONE_TYPE_PRESETS.find((p) => p.pointType === zone.pointType);
+
+                          return {
+                            key: zone.id,
+                            label: (
+                              <div
+                                className="w-full flex items-center justify-between pr-2"
+                                onClick={() => {
+                                  if (isDraftVersion && !isEditingThis) handleEditZone(zone);
+                                }}
+                              >
+                                <span className="font-normal text-[#076EB8] text-[14px] truncate">
+                                  {zone.name || `Khu vực ${idx + 1}`}
+                                </span>
+                                <span className="text-[11px] text-gray-500">
+                                  {zone.nodes.length} ô
+                                </span>
+                              </div>
+                            ),
+                            style: {
+                              marginBottom: 12,
+                              border: isEditingThis
+                                ? "1.5px solid #076EB8"
+                                : "0.5px solid #076EB8",
+                              borderRadius: "8px",
+                              overflow: "hidden",
+                              background: "#fff",
+                              boxShadow: "0px 4px 4px 0px rgba(0, 0, 0, 0.05)",
+                            },
+                            children: (
+                              <div>
+                                <div className="h-[0.5px] bg-[#076EB8] mx-4" />
+                                <div
+                                  className={`flex flex-col gap-3 pt-3 pb-2.5 px-3 ${
+                                    isEditingThis ? "bg-[#F8FCFF]" : ""
+                                  }`}
+                                >
+                                  <FormRow label="Loại khu vực" required>
+                                    <Select
+                                      disabled={!isDraftVersion}
+                                      className="w-full"
+                                      value={matchedPreset?.key}
+                                      onChange={(presetKey) => {
+                                        const preset = ZONE_TYPE_PRESETS.find(
+                                          (p) => p.key === presetKey,
+                                        );
+                                        if (!preset) return;
+                                        handleUpdateZoneMeta(zone.id, {
+                                          pointType: preset.pointType,
+                                          areaType: preset.areaType,
+                                          locationType: preset.locationType,
+                                          bindingType: preset.bindingType,
+                                          stationType: preset.stationType,
+                                        });
+                                      }}
+                                      options={ZONE_TYPE_PRESETS.map((p) => ({
+                                        value: p.key,
+                                        label: p.label,
+                                      }))}
+                                    />
+                                  </FormRow>
+
+                                  <FormRow label="Tên khu vực" required>
+                                    <CustomInput
+                                      disabled={!isDraftVersion}
+                                      className="!h-[35px] !text-[#484848] !rounded-[8px]"
+                                      placeholder="Nhập tên khu vực"
+                                      value={zone.name}
+                                      onChange={(e) =>
+                                        handleUpdateZoneMeta(zone.id, { name: e.target.value })
+                                      }
+                                    />
+                                  </FormRow>
+
+                                  <FormRow label="Mã khu vực" required>
+                                    <CustomInput
+                                      disabled={!isDraftVersion}
+                                      className="!h-[35px] !text-[#484848] !rounded-[8px]"
+                                      placeholder="Nhập mã khu vực"
+                                      value={zone.code}
+                                      onChange={(e) =>
+                                        handleUpdateZoneMeta(zone.id, { code: e.target.value })
+                                      }
+                                    />
+                                  </FormRow>
+
+                                  <FormRow label="Vị trí" required>
+                                    <div className="flex flex-col gap-1">
+                                      <span className="text-[12px] text-[#484848]">
+                                        Đã chọn:{" "}
+                                        {isEditingThis ? selectedCells.size : zone.nodes.length} vị
+                                        trí
+                                      </span>
+                                      <SelectedCellsTags
+                                        cells={
+                                          isEditingThis ? Array.from(selectedCells) : zone.nodes
+                                        }
+                                        floorNo={currentSubMap?.floor_no || 1}
+                                        canRemove={isEditingThis && isDraftVersion}
+                                        onRemove={(cell) => {
+                                          const n = new Set(selectedCells);
+                                          n.delete(cell);
+                                          setSelectedCells(n);
+                                        }}
+                                      />
+                                    </div>
+                                  </FormRow>
+
+                                  {isDraftVersion && (
+                                    <ActionIcons
+                                      onEdit={() => handleEditZone(zone)}
+                                      onDelete={() => handleRemoveZone(zone)}
+                                    />
+                                  )}
+                                </div>
+                              </div>
+                            ),
+                          };
+                        })}
+                      />
+
+                      {isDraftVersion && currentSubMap && (
+                        <div className="flex items-center justify-between gap-2">
+                          <Button
+                            type="dashed"
+                            icon={<PlusOutlined />}
+                            onClick={handleAddZone}
+                            className="!h-[34px] !text-[13px] !border-[#076EB8] !text-[#076EB8] rounded-lg font-medium"
+                          >
+                            Thêm mới
+                          </Button>
+                          <Button size="small" onClick={handleAutoConnectEdges}>
+                            Tự nối đường đi (Edge)
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* TAB 3: VỊ TRÍ (matching manual-snoul) */}
+                  {activeTab === "position" && (
+                    <div
+                      className="flex flex-col gap-3 bg-white p-4 rounded-[8px]"
+                      style={{
+                        border: "0.5px solid #076EB8",
+                        boxShadow: "0px 4px 4px 0px rgba(0, 0, 0, 0.05)",
+                      }}
+                    >
+                      <span className="text-[14px] font-semibold text-[#076EB8]">
+                        Cấu hình vị trí và hướng di chuyển
+                      </span>
+
+                      <FormRow label="Vị trí" required>
+                        <SelectedCellsTags
+                          cells={Array.from(selectedCells)}
+                          floorNo={currentSubMap?.floor_no || 1}
+                          canRemove={isDraftVersion}
+                          onRemove={(cell) => {
+                            const next = new Set(selectedCells);
+                            next.delete(cell);
+                            setSelectedCells(next);
+                          }}
+                        />
+                      </FormRow>
+
+                      <FormRow label="Loại điểm" required>
+                        <Select
+                          disabled={!isDraftVersion || selectedCells.size === 0}
+                          className="w-full"
+                          value={cellPointType}
+                          onChange={setCellPointType}
+                          options={POINT_TYPE_OPTIONS}
+                        />
+                      </FormRow>
+
+                      <FormRow label="Mã node">
+                        <CustomInput
+                          disabled={!isDraftVersion || !isSingleSelect}
+                          className="!h-[35px] !rounded-[8px]"
+                          value={cellCode}
+                          onChange={(e) => setCellCode(e.target.value)}
+                          placeholder={
+                            selectedCells.size > 1
+                              ? "Tự sinh theo tọa độ từng ô"
+                              : "VD: F-A-01 hoặc M1-A-L01-D1"
+                          }
+                        />
+                      </FormRow>
+
+                      <FormRow label="Hướng đi tiếp">
+                        <Select
+                          disabled={!isDraftVersion || selectedCells.size === 0}
+                          mode="multiple"
+                          className="w-full"
+                          placeholder="Không có hướng đi tiếp"
+                          value={Object.entries(posDirections)
+                            .filter(([, v]) => v)
+                            .map(([k]) => k)}
+                          options={[
+                            { value: "up", label: "Trên ↑" },
+                            { value: "right", label: "Phải →" },
+                            { value: "down", label: "Dưới ↓" },
+                            { value: "left", label: "Trái ←" },
+                          ]}
+                          onChange={(values: string[]) =>
+                            setPosDirections({
+                              up: values.includes("up"),
+                              right: values.includes("right"),
+                              down: values.includes("down"),
+                              left: values.includes("left"),
+                            })
+                          }
+                        />
+                      </FormRow>
+
+                      <div className="flex items-center justify-between pt-1">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[13px] text-[#374151]">Hình ảnh:</span>
+                          <img
+                            className="w-11 h-11 border rounded bg-white p-0.5"
+                            src={`/svgMap/${positionPreviewImg || "node.svg"}`}
+                            alt="Hướng di chuyển"
+                          />
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-[13px] text-[#374151]">Kích hoạt</span>
+                          <Switch
+                            size="small"
+                            disabled={!isDraftVersion || selectedCells.size === 0}
+                            checked={cellEnabled}
+                            onChange={setCellEnabled}
+                          />
+                        </div>
+                      </div>
+
+                      {/* Station */}
+                      <div className="pt-2 border-t border-[#e5e7eb] space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[13px] font-medium text-[#076EB8]">
+                            Gắn Trạm (Station)
+                          </span>
+                          <Switch
+                            size="small"
+                            disabled={!isDraftVersion || selectedCells.size === 0}
+                            checked={hasStation}
+                            onChange={(checked) => {
+                              setHasStation(checked);
+                              if (checked && !stationCode && cellCode) {
+                                setStationCode(`ST-${cellCode}`);
+                              }
+                            }}
+                          />
+                        </div>
+                        {hasStation && (
+                          <div className="space-y-2 pl-1">
+                            <FormRow label="Mã trạm">
+                              <CustomInput
+                                disabled={!isDraftVersion || !isSingleSelect}
+                                value={stationCode}
+                                onChange={(e) => setStationCode(e.target.value)}
+                                placeholder="VD: ST-FLOOR-IN-01"
+                              />
+                            </FormRow>
+                            <FormRow label="Loại trạm">
+                              <Select
+                                disabled={!isDraftVersion}
+                                className="w-full"
+                                value={stationType}
+                                onChange={setStationType}
+                                options={STATION_TYPE_OPTIONS}
+                              />
+                            </FormRow>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Location Binding */}
+                      <div className="pt-2 border-t border-[#e5e7eb] space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[13px] font-medium text-[#076EB8]">
+                            Gắn Vị trí (Location Binding)
+                          </span>
+                          <Switch
+                            size="small"
+                            disabled={!isDraftVersion || selectedCells.size === 0}
+                            checked={hasBinding}
+                            onChange={(checked) => {
+                              setHasBinding(checked);
+                              if (checked && !bindingLocCode && cellCode) {
+                                setBindingLocCode(cellCode);
+                                setBindingSlotRef(cellCode);
+                              }
+                            }}
+                          />
+                        </div>
+                        {hasBinding && (
+                          <div className="space-y-2 pl-1">
+                            <FormRow label="Mã vị trí">
+                              <CustomInput
+                                disabled={!isDraftVersion || !isSingleSelect}
+                                value={bindingLocCode}
+                                onChange={(e) => setBindingLocCode(e.target.value)}
+                                placeholder="VD: F-A-01"
+                              />
+                            </FormRow>
+                            <FormRow label="Loại vị trí">
+                              <Select
+                                disabled={!isDraftVersion}
+                                className="w-full"
+                                value={bindingLocType}
+                                onChange={setBindingLocType}
+                                options={LOCATION_TYPE_OPTIONS}
+                              />
+                            </FormRow>
+                            <FormRow label="Kiểu Binding">
+                              <Select
+                                disabled={!isDraftVersion}
+                                className="w-full"
+                                value={bindingType}
+                                onChange={setBindingType}
+                                options={BINDING_TYPE_OPTIONS}
+                              />
+                            </FormRow>
+                            <FormRow label="Physical Slot">
+                              <CustomInput
+                                disabled={!isDraftVersion || !isSingleSelect}
+                                value={bindingSlotRef}
+                                onChange={(e) => setBindingSlotRef(e.target.value)}
+                                placeholder="VD: FLOOR:F-A-01"
+                              />
+                            </FormRow>
+                            <FormRow label="Làn / Độ sâu">
+                              <div className="flex gap-2">
+                                <CustomInput
+                                  disabled={!isDraftVersion}
+                                  value={bindingLaneCode}
+                                  onChange={(e) => setBindingLaneCode(e.target.value)}
+                                  placeholder="Lane (tùy chọn)"
+                                />
+                                <Input
+                                  type="number"
+                                  min={1}
+                                  disabled={!isDraftVersion}
+                                  value={bindingDepth}
+                                  onChange={(e) =>
+                                    setBindingDepth(Math.max(1, Number(e.target.value) || 1))
+                                  }
+                                  style={{ width: 76 }}
+                                />
+                              </div>
+                            </FormRow>
+                            {currentFloorStations.length > 0 && (
+                              <FormRow label="Trạm tiếp cận">
+                                <Select
+                                  allowClear
+                                  disabled={!isDraftVersion}
+                                  className="w-full"
+                                  value={bindingStationCode || undefined}
+                                  onChange={(v) => setBindingStationCode(v || "")}
+                                  placeholder="Tùy chọn"
+                                  options={currentFloorStations.map((sc) => ({
+                                    value: sc,
+                                    label: sc,
+                                  }))}
+                                />
+                              </FormRow>
+                            )}
+                            <FormRow label="Device Addr">
+                              <Input.TextArea
+                                rows={2}
+                                disabled={!isDraftVersion}
+                                value={bindingDeviceAddr}
+                                onChange={(e) => setBindingDeviceAddr(e.target.value)}
+                                placeholder='{"zone":"FLOOR-A","node":"F-A-01"}'
+                                className="!text-[12px] font-mono"
+                              />
+                            </FormRow>
+                          </div>
+                        )}
+                      </div>
+
+                      {isDraftVersion && (
+                        <div className="flex gap-2 pt-2">
+                          <Button
+                            type="primary"
+                            className="flex-1 !bg-[#076EB8]"
+                            disabled={selectedCells.size === 0 || !currentSubMap}
+                            onClick={handleApplySelectedCells}
+                          >
+                            Áp dụng ({selectedCells.size} ô)
+                          </Button>
+                          <Button
+                            danger
+                            icon={<DeleteOutlined />}
+                            disabled={selectedCells.size === 0 || !currentSubMap}
+                            onClick={handleClearSelectedCells}
+                          >
+                            Xóa ô
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </OverlayScrollbarsComponent>
+            </div>
+
+            {/* Footer Save / Cancel */}
+            <div className="pt-2 pb-3 bg-white shrink-0 border-t border-[#f0f0f0]">
+              <ModalActionButtons
+                onClose={handleFooterCancel}
+                onSubmit={handleFooterSave}
+                isSubmitting={isSaving}
+                cancelText="Hủy"
+                submitText="Lưu"
+                className="!mt-0"
+              />
+            </div>
+          </div>
+
+          {/* RIGHT CANVAS AREA */}
+          <div className="flex flex-col w-full h-[550px] lg:h-full lg:flex-1 min-w-0 p-3 gap-2">
+            {wcsSubMaps.length > 0 && (
+              <div className="flex items-center justify-between gap-2 shrink-0">
+                <Segmented
+                  size="small"
+                  value={canvasViewMode}
+                  onChange={(v) => setCanvasViewMode(v as "PLAN" | "ELEVATION")}
+                  options={[
+                    { value: "PLAN", label: "Mặt bằng (Từ trên xuống · Chỉnh sửa)" },
+                    { value: "ELEVATION", label: "Mặt đứng (Xem chồng tầng)" },
+                  ]}
+                />
+                {canvasViewMode === "ELEVATION" && (
+                  <span className="text-[12px] text-gray-500">
+                    Nhấp tên tầng bên trái để chuyển về chỉnh sửa tầng đó
+                  </span>
+                )}
+              </div>
+            )}
+
+            {canvasViewMode === "ELEVATION" && wcsSnapshot && wcsSubMaps.length > 0 ? (
+              <ElevationPreviewMap
+                snapshot={wcsSnapshot}
+                subMaps={wcsSubMaps}
+                activeSubMapId={currentMapScopeId}
+                liveActiveNodes={savedNodes}
+                onSelectSubMap={(smId) => {
+                  setCurrentMapScopeId(smId);
+                  setCanvasViewMode("PLAN");
+                }}
+              />
+            ) : currentSubMap ? (
+              <WarehouseMap floorPlan={true} />
+            ) : (
+              <div className="w-full h-full flex flex-col items-center justify-center p-6">
+                <div className="w-full max-w-[440px] bg-[#fafcff] border border-[#076EB8]/30 rounded-xl p-5 space-y-3 shadow-xs">
+                  <div className="text-[16px] font-semibold text-[#076EB8]">
+                    {!currentVersionId
+                      ? "Tạo phiên bản bản đồ nháp (DRAFT)"
+                      : "Chưa có tầng/lớp bản đồ"}
+                  </div>
+                  {!currentVersionId ? (
+                    <>
+                      <p className="text-[13px] text-gray-600">
+                        Tạo bản nháp để bắt đầu thiết lập các tầng (Mặt sàn, Tầng 1, Tầng 2...).
+                      </p>
+                      <Button
+                        type="primary"
+                        icon={<PlusOutlined />}
+                        loading={actionLoading === "draft"}
+                        onClick={handleCreateDraft}
+                        className="!bg-[#076EB8]"
+                      >
+                        Tạo phiên bản nháp (DRAFT)
+                      </Button>
+                    </>
+                  ) : !isDraftVersion ? (
+                    <p className="text-[13px] text-gray-600">
+                      Phiên bản này không phải DRAFT. Bấm <b>+ Nháp</b> để tạo phiên bản mới.
+                    </p>
+                  ) : (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      <Button
+                        type="primary"
+                        icon={<PlusOutlined />}
+                        loading={isSaving}
+                        onClick={() =>
+                          handleSaveLayer({
+                            layerKind: "FLOOR",
+                            code: "FLOOR-01",
+                            label: "Mặt sàn",
+                            floor_no: 1,
+                            rows: 8,
+                            cols: 12,
+                            cell_mm: 1200,
+                            coordinate_system: "GRID_MM",
+                          })
+                        }
+                        className="!bg-[#059669] !border-[#059669]"
+                      >
+                        + Tạo Mặt sàn (8×12)
+                      </Button>
+                      <Button
+                        type="primary"
+                        icon={<PlusOutlined />}
+                        loading={isSaving}
+                        onClick={() =>
+                          handleSaveLayer({
+                            layerKind: "LEVEL",
+                            code: "L01",
+                            label: "Tầng 1",
+                            floor_no: 1,
+                            rows: 5,
+                            cols: 9,
+                            cell_mm: 1200,
+                            coordinate_system: "GRID_MM",
+                          })
+                        }
+                        className="!bg-[#076EB8]"
+                      >
+                        + Tạo Tầng 1 (5×9)
+                      </Button>
+                      <Button
+                        icon={<ThunderboltOutlined />}
+                        loading={actionLoading === "seed"}
+                        onClick={handleSeedTowerM1}
+                      >
+                        Seed mẫu Tháp M1
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Copy Floor Modal (exact manual-snoul feature!) */}
+        <BaseModal
+          title="Sao chép cấu hình tầng"
+          open={copyModalVisible}
+          onClose={() => setCopyModalVisible(false)}
+          width={520}
+        >
+          <div className="w-full space-y-4">
+            <FormRow label="Tầng đích">
+              <CustomInput
+                disabled
+                value={currentSubMap?.attributes?.label || currentSubMap?.code || ""}
+              />
+            </FormRow>
+            <FormRow label="Sao chép từ" required>
+              <Select
+                className="w-full"
+                placeholder="Chọn tầng nguồn"
+                value={copyFromSubMapId || undefined}
+                onChange={setCopyFromSubMapId}
+                options={wcsSubMaps
+                  .filter((sm) => sm.id !== currentSubMap?.id)
+                  .map((sm) => ({
+                    value: sm.id,
+                    label: sm.attributes?.label || sm.code,
+                  }))}
+              />
+            </FormRow>
+            <ModalActionButtons
+              onClose={() => setCopyModalVisible(false)}
+              onSubmit={handleConfirmCopyFloor}
+              isSubmitting={actionLoading === "copy"}
+              cancelText="Hủy"
+              submitText="Sao chép"
+            />
+          </div>
+        </BaseModal>
+
+        {/* Validation Report Modal */}
+        <BaseModal
+          title="Kết quả kiểm tra bản đồ WCS"
+          open={validationModal.open}
+          onClose={() => setValidationModal({ open: false, report: null })}
+          width={680}
+        >
+          {validationModal.report && (
+            <div className="w-full space-y-3">
+              <Alert
+                type={validationModal.report.ready ? "success" : "error"}
+                showIcon
+                title={
+                  validationModal.report.ready
+                    ? "Bản đồ hợp lệ — Sẵn sàng xuất bản (PUBLISHED)!"
+                    : `Phát hiện ${validationModal.report.errors.length} lỗi cần khắc phục`
+                }
+              />
+              <div className="flex flex-wrap gap-2">
+                {Object.entries(validationModal.report.summary || {}).map(([k, v]) => (
+                  <Tag key={k} color="blue">
+                    {k}: <b>{v}</b>
+                  </Tag>
+                ))}
+              </div>
+              {validationModal.report.errors?.length > 0 && (
+                <div className="space-y-1">
+                  <div className="text-[13px] font-semibold text-red-600">Lỗi (Errors):</div>
+                  <ul className="list-disc pl-5 text-[13px] text-red-700 max-h-[180px] overflow-y-auto">
+                    {validationModal.report.errors.map((e, i) => (
+                      <li key={i}>{e}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {validationModal.report.warnings?.length > 0 && (
+                <div className="space-y-1">
+                  <div className="text-[13px] font-semibold text-amber-600">
+                    Cảnh báo (Warnings):
+                  </div>
+                  <ul className="list-disc pl-5 text-[13px] text-amber-700 max-h-[140px] overflow-y-auto">
+                    {validationModal.report.warnings.map((w, i) => (
+                      <li key={i}>{w}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+        </BaseModal>
+
+        {/* Export Locations Modal */}
+        <BaseModal
+          title="Export Location Catalog cho WMS"
+          open={exportModal.open}
+          onClose={() => setExportModal({ open: false, result: null })}
+          width={760}
+        >
+          {exportModal.result && (
+            <div className="w-full space-y-3">
+              <Space>
+                <Tag color="blue">Site: {exportModal.result.site_code}</Tag>
+                <Tag color="green">Revision: v{exportModal.result.map_revision}</Tag>
+                <Tag color="purple">Tổng vị trí: {exportModal.result.total}</Tag>
+              </Space>
+              <pre className="bg-[#0f172a] text-[#e2e8f0] p-3 rounded-lg text-[12px] max-h-[420px] overflow-auto">
+                {JSON.stringify(exportModal.result, null, 2)}
+              </pre>
+            </div>
+          )}
+        </BaseModal>
+
+        <ModalConfirmDelete
+          open={confirmModal.open}
+          onClose={() => setConfirmModal((prev) => ({ ...prev, open: false }))}
+          onConfirm={confirmModal.onConfirm}
+          title={confirmModal.title}
+          content={confirmModal.content}
+          loading={confirmModal.loading}
+        />
+      </div>
+    </ModalThemeProvider>
+  );
+}
+
+function FormRow({
+  label,
+  required,
+  children,
+}: {
+  label: string;
+  required?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="flex flex-row items-center gap-2">
+      <p className="text-[#000000] text-[13px] font-normal min-w-[110px] shrink-0">
+        {label}
+        {required && <span className="text-red-500"> *</span>}
+      </p>
+      <div className="flex-1 min-w-0">{children}</div>
+    </div>
+  );
 }
 
 function ActionIcons({ onEdit, onDelete }: { onEdit?: () => void; onDelete: () => void }) {
-    return (
-        <div className="flex items-center justify-center gap-2 pt-1 border-t border-[#076eb8]/10 mt-1">
-            {onEdit && (
-                <button type="button" onClick={onEdit} className="border-none p-1 bg-transparent hover:scale-110 active:scale-95 transition-all cursor-pointer" title="Chỉnh sửa">
-                    <img src="/svgMap/updatewarehouse.svg" alt="update" className="w-[25px] h-[25px]" />
-                </button>
-            )}
-            <button type="button" onClick={onDelete} className="border-none p-1 bg-transparent hover:scale-110 active:scale-95 transition-all cursor-pointer" title="Xóa">
-                <img src="/svgMap/deletewarehouse.svg" alt="delete" className="w-[25px] h-[25px]" />
-            </button>
-        </div>
-    );
-}
-// chuyển đổi tọa độ thành tên vị trí 
-function SelectedCellsTags({ cells, canRemove, onRemove }: { cells: string[]; canRemove: boolean; onRemove: (cell: string) => void }) {
-    const { currentMapScopeId, mapScopes } = useWarehouseConfig();
-    const currentFloorNum = mapScopes.find(wf => wf.id.toString() === currentMapScopeId)?.floor_number || 1;
-    if (cells.length === 0) return <div className="border-[0.5px] border-[#d9d9d9] bg-white rounded-lg p-2  h-[35px]min-h-[35px] text-[#545454] text-[14px] truncate ">Chọn vị trí trên bản đồ</div>;
-    // code của vị trí tự sinh 
-    const getLabel = (cell: string) => {
-        const [r, c] = cell.split(',').map(Number);// 1. Tách toạ độ dạng chuỗi "hàng,cột" (ví dụ "0,3") thành 2 số: r (row) và c (column)
-        let colName = '';
-        // 2. Tự động chuyển đổi số thứ tự cột (0, 1, 2...) thành chữ cái (A, B, C... Z, AA, AB...)
-        let ci = c;
-        while (ci >= 0) {
-            colName = String.fromCharCode(65 + (ci % 26)) + colName;
-            ci = Math.floor(ci / 26) - 1;
-        }
-        // 3.Ghép lại: Tầng - Cột (chữ cái) - Hàng (cộng 1 cho dễ đọc)
-        return `${currentFloorNum}-${colName}${r + 1}`;
-    };
-    return (
-        <OverlayScrollbarsComponent
-            defer
-            options={{
-                scrollbars: {
-                    autoHide: 'leave',
-                    autoHideDelay: 500,
-                },
-            }}
-            style={{ maxHeight: '120px' }}
-            className="border border-[#D6E4F0] rounded-lg p-2 bg-white"
+  return (
+    <div className="flex items-center justify-center gap-2 pt-1 border-t border-[#076eb8]/10 mt-1">
+      {onEdit && (
+        <button
+          type="button"
+          onClick={onEdit}
+          className="border-none p-1 bg-transparent hover:scale-110 active:scale-95 transition-all cursor-pointer"
+          title="Chỉnh sửa vị trí trên bản đồ"
         >
-            <div className="flex flex-wrap gap-1.5">
-                {cells.map(cell => (
-                    <span key={cell} className="flex items-center gap-1 bg-[#F4FAFF] border border-[#D6E4F0] px-2 py-0.5 rounded text-[11px] text-[#333]">
-                        {getLabel(cell)}
-                        {canRemove && <span className="text-red-500 cursor-pointer ml-0.5 font-bold text-[13px] leading-none" onClick={() => onRemove(cell)}>×</span>}
-                    </span>
-                ))}
-            </div>
-        </OverlayScrollbarsComponent>
-    );
+          <img src="/svgMap/updatewarehouse.svg" alt="edit" className="w-[24px] h-[24px]" />
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={onDelete}
+        className="border-none p-1 bg-transparent hover:scale-110 active:scale-95 transition-all cursor-pointer"
+        title="Xóa"
+      >
+        <img src="/svgMap/deletewarehouse.svg" alt="delete" className="w-[24px] h-[24px]" />
+      </button>
+    </div>
+  );
 }
 
-
-
-function AddButton({ onClick, label = "Thêm mới" }: { onClick: () => void; label?: string }) {
-    return (
-        <div className="flex justify-start ">
-            <Button
-                type="dashed"
-                onClick={onClick}
-                icon={<PlusOutlined />}
-                className="!h-[34px] !text-[13px] !border-[#076eb8] !text-[#076eb8] rounded-lg font-medium flex items-center gap-1.5"
-            >
-                {label}
-            </Button>
-        </div>
-    );
-}
-
-function ProfileDispatcher({
-    id,
-    initialModuleId,
-    viewMode,
-    onViewModeChange,
+function SelectedCellsTags({
+  cells,
+  floorNo,
+  canRemove,
+  onRemove,
 }: {
-    id: string;
-    initialModuleId?: string | null;
-    viewMode?: 'tower' | 'floor';
-    onViewModeChange?: (view: 'tower' | 'floor') => void;
+  cells: string[];
+  floorNo: number;
+  canRemove: boolean;
+  onRemove: (cell: string) => void;
 }) {
+  if (cells.length === 0) {
     return (
-        <ProfileInner
-            id={id}
-            initialModuleId={initialModuleId}
-            viewMode={viewMode}
-            onViewModeChange={onViewModeChange}
-        />
+      <div className="border-[0.5px] border-[#d9d9d9] bg-white rounded-lg px-2.5 py-1.5 text-[#8c8c8c] text-[13px] truncate">
+        Chọn vị trí trên bản đồ
+      </div>
     );
+  }
+  const getLabel = (cell: string) => {
+    const [r, c] = cell.split(",").map(Number);
+    let colName = "";
+    let ci = c;
+    while (ci >= 0) {
+      colName = String.fromCharCode(65 + (ci % 26)) + colName;
+      ci = Math.floor(ci / 26) - 1;
+    }
+    return `${floorNo}-${colName}${r + 1}`;
+  };
+  return (
+    <div className="border border-[#D6E4F0] rounded-lg p-1.5 bg-white max-h-[96px] overflow-y-auto">
+      <div className="flex flex-wrap gap-1">
+        {cells.map((cell) => (
+          <span
+            key={cell}
+            className="flex items-center gap-1 bg-[#F4FAFF] border border-[#D6E4F0] px-2 py-0.5 rounded text-[11px] text-[#333]"
+          >
+            {getLabel(cell)}
+            {canRemove && (
+              <span
+                className="text-red-500 cursor-pointer ml-0.5 font-bold text-[13px] leading-none"
+                onClick={() => onRemove(cell)}
+              >
+                ×
+              </span>
+            )}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
 }
 
-/* ============================
-   Wrapper with Provider
-   ============================ */
 export default function ProfileContent({
-    id,
-    initialModuleId,
-    viewMode,
-    onViewModeChange,
+  id,
 }: {
-    id: string;
-    initialModuleId?: string | null;
-    viewMode?: 'tower' | 'floor';
-    onViewModeChange?: (view: 'tower' | 'floor') => void;
+  id: string;
+  initialModuleId?: string | null;
+  viewMode?: "tower" | "floor";
+  onViewModeChange?: (view: "tower" | "floor") => void;
 }) {
-    const searchParams = useSearchParams();
-    const warehouseTypeParam = searchParams.get("warehouse_type") || undefined;
-
-    return (
-        <WarehouseConfigProvider warehouseId={id} initialWarehouseType={warehouseTypeParam}>
-            <ProfileDispatcher
-                id={id}
-                initialModuleId={initialModuleId}
-                viewMode={viewMode}
-                onViewModeChange={onViewModeChange}
-            />
-        </WarehouseConfigProvider>
-    );
+  return (
+    <WarehouseConfigProvider warehouseId={id}>
+      <ProfileInner id={id} />
+    </WarehouseConfigProvider>
+  );
 }
