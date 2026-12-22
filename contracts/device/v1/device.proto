@@ -1,0 +1,56 @@
+syntax = "proto3";
+package device.v1;
+option go_package = "wcs_contracts/device/v1;devicev1";
+
+service DeviceGateway {
+  rpc RegisterSimulation(SimulationRegistration) returns (DeviceState);
+  rpc ValidateCommand(Command) returns (ValidationResult);
+  rpc Execute(Command) returns (stream CommandEvent);
+  rpc QueryState(DeviceRequest) returns (DeviceState);
+  rpc Cancel(CancelRequest) returns (DeviceState);
+}
+message SimulationRegistration {
+  string device_sn = 1;
+  string mode = 2;
+  string profile = 3;
+  bytes config_json = 4;
+}
+message ValidationResult {}
+message Command {
+  string device_sn = 1;
+  string command_id = 2;
+  string idempotency_key = 3;
+  string action = 4;
+  string target_station = 5;
+  string load_code = 6;
+  int32 timeout_ms = 7;
+  bytes target_address_json = 8;
+  string mode = 9;
+  string device_class = 10;
+}
+message DeviceRequest { string device_sn = 1; string mode = 2; }
+message CancelRequest { string device_sn = 1; string command_id = 2; string mode = 3; }
+message DeviceState {
+  string device_sn = 1;
+  bool online = 2;
+  string op_state = 3;
+  int32 x_mm = 4;
+  int32 y_mm = 5;
+  string station = 6;
+  string active_command_id = 7;
+  bool has_load = 8;
+  string load_code = 9;
+  bool load_known = 10;
+  int32 z_mm = 11;
+  int32 current_level = 12;
+  string last_done_command_id = 13;
+  string device_class = 14;
+  optional double battery_pct = 15;
+}
+message CommandEvent {
+  string command_id = 1;
+  string status = 2;
+  string error_code = 3;
+  string error_message = 4;
+  DeviceState state = 5;
+}

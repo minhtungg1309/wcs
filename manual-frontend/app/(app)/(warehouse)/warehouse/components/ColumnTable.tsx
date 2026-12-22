@@ -94,6 +94,17 @@ export const getColumns = ({ onDelete, onEdit, router }: GetColumnsProps) => [
         onHeaderCell: () => ({ style: { textAlign: "center" } }),
         render: (_: any, record: WcsSite) => (
             <Space size={10} className="justify-center">
+                <Tooltip title="Giám sát & Giả lập chạy lệnh">
+                    <Image
+                        src="/icon.svg/look.svg"
+                        alt="Giám sát"
+                        width={20}
+                        height={20}
+                        style={{ width: "20px", height: "20px", flexShrink: 0 }}
+                        onClick={() => router.push(`/warehouse/${record.id}/view`)}
+                        className="cursor-pointer hover:opacity-80 transition-opacity"
+                    />
+                </Tooltip>
                 <Tooltip title="Cấu hình bản đồ WCS">
                     <Image
                         src="/icon.svg/pig.svg"

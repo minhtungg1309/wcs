@@ -1,0 +1,47 @@
+gateway_id: "sim-shuttle"
+mode: "SIM"
+listen: "127.0.0.1:9098"
+database_dsn: "postgres://wcs:wcs_dev_password@localhost:5435/device_gateway?sslmode=disable"
+database_dsn_env: "GATEWAY_DATABASE_DSN"
+redis_address: "127.0.0.1:6380"
+redis_username: "gateway_state_writer"
+redis_password_env: "GATEWAY_REDIS_PASSWORD"
+telemetry_interval_ms: 300
+allow_virtual_devices: false
+devices:
+  - driver: "shuttle"
+    sn: "SHUTTLE-001"
+    shuttle_code: "SHUTTLE-001"
+    broker: "127.0.0.1:1883"
+    cell_mm: 1200
+    default_floor: 1
+  - driver: "shuttle"
+    sn: "SHUTTLE-002"
+    shuttle_code: "SHUTTLE-002"
+    broker: "127.0.0.1:1883"
+    cell_mm: 1200
+    default_floor: 1
+  - driver: "shuttle"
+    sn: "SHUTTLE-003"
+    shuttle_code: "SHUTTLE-003"
+    broker: "127.0.0.1:1883"
+    cell_mm: 1200
+    default_floor: 2
+  - driver: "shuttle"
+    sn: "SHUTTLE-004"
+    shuttle_code: "SHUTTLE-004"
+    broker: "127.0.0.1:1883"
+    cell_mm: 1200
+    default_floor: 2
+  - driver: "shuttle"
+    sn: "SHUTTLE-005"
+    shuttle_code: "SHUTTLE-005"
+    broker: "127.0.0.1:1883"
+    cell_mm: 1200
+    default_floor: 1
+  - driver: "shuttle"
+    sn: "SHUTTLE-006"
+    shuttle_code: "SHUTTLE-006"
+    broker: "127.0.0.1:1883"
+    cell_mm: 1200
+    default_floor: 1

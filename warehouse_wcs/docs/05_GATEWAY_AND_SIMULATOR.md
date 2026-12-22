@@ -2,42 +2,38 @@
 
 ---
 
-## 1. Giao Diện Thống Nhất (`DeviceAdapter`)
+## 1. WCS – Device Gateway contract
 
-Mọi thiết bị thật lẫn thiết bị giả lập đều triển khai **cùng một Go interface** trong `internal/ports/device_adapter.go`:
+WCS uses the transport interface in [device_adapter.go](../internal/ports/device_adapter.go). The common gRPC schema is [device.proto](../../contracts/device/v1/device.proto). The WCS device service selects devices by area, class and mode. Gateway receives the SN and resolves the local driver. Gateway validates command metadata and device-specific target before workflow execution.
 
-```go
-type DeviceAdapter interface {
-    DeviceClass() string
-    Connect(ctx context.Context, dev domain.Device) error
-    Disconnect(sn string) error
-    SendCommand(ctx context.Context, cmd domain.Command) (CommandAck, error)
-    CancelCommand(ctx context.Context, sn string, cmdID string) error
-    QueryState(ctx context.Context, sn string) (DeviceSnapshot, error)
-    SubscribeEvents(handler func(ev domain.DeviceEvent))
-}
+- WCS sends Execute, ValidateCommand, QueryState and Cancel over gRPC.
+- Driver configuration and protocol implementation are in the external Gateway.
+- Gateway owns command serialization, device identity, receipt replay and active-command journal.
+- SIM and REAL modes are checked at both boundaries. Physical robot registration is local Gateway configuration; virtual registration is enabled only on selected SIM Gateways.
+- Real IO and automatic execution reconciliation still require further implementation.
+
+## 2. Run the simulators
+
+| Process | Configuration | Purpose |
+|---|---|---|
+| Device Gateway | configs/virtual.yaml, port 9096 | Virtual Tower and AMR models, state snapshots and command journal |
+| Device Gateway | configs/simulator.yaml, port 9095 | SEER driver connected to local TCP simulator |
+| Device Gateway | configs/shuttle_sim.yaml, port 9098 | Shuttle 4D MQTT driver connected to `shuttle_simulator.py` (MQTT `127.0.0.1:1883`) |
+| Device Simulator | cmd/seer | Robot TCP wire protocol simulator |
+
+Start the default virtual Gateway before WCS:
+
+```powershell
+cd device_gateway
+go run ./cmd/server -config configs/virtual.yaml
 ```
 
-
-Driver ánh xạ lệnh chuẩn sang giao thức, quản lý kết nối và chuẩn hóa phản hồi. Kiểm tra devices.capabilities trước khi gán step. Không giả định mọi thiết bị đều hỗ trợ hủy, truy vấn theo mã hoặc chống trùng. Adapter thiếu khả năng xác minh phải trả UNKNOWN để khóa chờ đối soát.
-
-- CommandAck xác nhận tiếp nhận. DeviceEvent mang command ID, thiết bị, kết quả, thời điểm và nơi giữ kiện nếu xác định được. QueryState trả mã lệnh hiện tại, mã đã hoàn tất, nơi giữ, trạng thái tải và thời điểm quan sát nếu thiết bị hỗ trợ.
-- TCP, MQTT, Modbus TCP, S7 hoặc OPC-UA được chọn theo tài liệu từng hãng. QoS vận chuyển tin không chứng minh thiết bị chỉ thực hiện một lần. Mọi can thiệp qua web chỉ là thao tác vận hành. Yêu cầu an toàn máy cần được kiểm chứng riêng tại công trình.
-- Không nhận lệnh SIMULATION ở adapter REAL hay ngược lại. Tách DB, tài khoản, broker hoặc namespace và giới hạn kết nối mạng giữa môi trường thử và thật.
-
-## 2. Hai cách chạy mô phỏng
-
-| Cách chạy | Trạng thái | Mục đích |
-|---|---|---|
-| Trong tiến trình qua internal/gateway/simulator | Bộ nhớ riêng của ca thử, đồng hồ giả | Kiểm tra workflow nhanh, không cần phần cứng |
-| Tiến trình cmd/simulator riêng | Lưu trạng thái thiết bị, khay, danh sách command ID và kết quả vào kho dữ liệu riêng | Restart WCS mà trạng thái vật lý mô phỏng vẫn còn |
-
-Simulator độc lập không đọc load_unit_runtime của WCS để tạo câu trả lời. Nếu cùng lấy dữ liệu từ một nguồn, phép thử đối soát sẽ không phát hiện chênh lệch. Mô phỏng thời gian theo số tầng di chuyển, dùng 400 ms mỗi tầng và 800 ms cho thao tác lấy hoặc đặt như tham số thử, chưa dùng làm cam kết năng suất.
+The virtual physical models live in [device_simulator/virtual](../../device_simulator/virtual). See [Gateway instructions](../../device_gateway/README.md) for registrations and SEER wiring.
 
 ## 3. Dữ liệu thử Tower M1
 
 - WH-STEEL-DEMO dùng site_id của ví dụ EXPLICIT_PLAN, revision 7, mode SIMULATION. Khu TOWER-M1 có area_type DIRECT_STORAGE.
-- Thiết bị LIFTER-M1 có device_class LIFTER, mode SIM, transport SIM, driver virtual_tower, capabilities PICK và PLACE.
+- Thiết bị LIFTER-M1 có device_class LIFTER, mode SIM, transport SIM, driver gateway_grpc, config.simulation_profile virtual_tower, capabilities PICK và PLACE.
 - Tạo 40 ô theo 10 tầng × 2 mặt A/B × 2 độ sâu, một đệm và một cổng. Dùng DIRECT_ADDRESS cho ô tháp, STATION cho đệm và cổng. Tổng 42 binding, không cần node.
 - LOC-D1 và LOC-D2 tương ứng M1-A-L03-D1 và M1-A-L03-D2. LOC-BUF là M1-BUFFER-01, LOC-OUT là M1-HANDOFF-01. Đặt TRAY-A ở D1, TRAY-B ở D2, hai điểm còn lại trống.
 - Mock WMS giữ chỗ cả bốn vị trí và hai khay, gửi [yêu cầu EXPLICIT_PLAN](03_WMS_WCS_CONTRACT.md). Đối chiếu [từng mốc](04_EXECUTION_WORKFLOW_RECOVERY.md) với dữ liệu riêng của simulator.
@@ -55,3 +51,39 @@ Simulator độc lập không đọc load_unit_runtime của WCS để tạo câ
 | Nhận sequence 8 trước 7 rồi nhận lại 8 | Đọc bù sự kiện và chỉ ghi một lần |
 | Đổi bản đồ giữa M2 và M3 | Tiếp tục với phiên bản đã cố định hoặc chặn khi không còn phù hợp |
 | Hoàn thành bốn movement | A ở D1, B ở cổng, đệm trống, sequence 11. Mock WMS chờ bàn giao riêng |
+
+---
+
+## 5. Phân lớp Adapter/Driver & Quyết định gRPC vs MQTT Cluster
+
+### 5.1. Ranh giới 3 lớp từ WCS xuống phần cứng
+
+```text
+WCS Core (warehouse_wcs)
+  └─ internal/gateway/grpc_adapter.go    (Transport Adapter phía WCS — gRPC Client)
+       │ gRPC (contracts/device/v1/device.proto)
+       ▼
+Device Gateway (device_gateway)
+  └─ internal/gateway/server.go          (gRPC Server, SIM/REAL guard, Command Journal)
+       ├─ internal/drivers/seer/         (Hardware Driver SEER — TCP 19204/19206)
+       ├─ internal/drivers/shuttle/      (Hardware Driver Shuttle 4D — MQTT)
+       ├─ internal/drivers/plc/          (Tương lai: PLC Tháp — Modbus TCP / Siemens S7)
+       └─ device_simulator/virtual/      (Virtual Tower / Virtual AMR)
+```
+
+- **WCS Core** chỉ làm việc với 1 transport duy nhất (`gateway_grpc`), không phụ thuộc giao thức hãng.
+- Thêm thiết bị mới chỉ cần viết thêm 1 thư mục driver trong `device_gateway/internal/drivers/`.
+
+### 5.2. Khi nào dùng gRPC, khi nào dùng MQTT Cluster (EMQX)?
+
+| Lớp giao tiếp | Giao thức khuyến nghị | Lý do & Lưu ý triển khai |
+|---|---|---|
+| **WCS Core ↔ Device Gateway** *(Control Plane)* | **gRPC** *(mặc định hiện tại)* | Schema chặt (`device.proto`), Request/Response + Stream rõ ràng (`ACK`, `ValidateCommand`, `Cancel`, lỗi trả về tức thì), không cần tự chế cơ chế ghép cặp request/response trên pub/sub. |
+| **Device Gateway ↔ Shuttle / IoT / Cảm biến** *(Field / Telemetry)* | **MQTT** *(Production: **EMQX Cluster ≥ 3 node**)* | Nhẹ, chịu Wi-Fi chập chờn tốt, hỗ trợ nhiều thiết bị bắn telemetry chu kỳ 100–300ms. Khi lên xưởng thật nhiều xe, thay 1 con Mosquitto đơn lẻ bằng **EMQX Cluster 3 node** để chống sập (HA) và chia tải (Shared Subscription), không cần sửa code driver. |
+| **WCS trên Cloud ↔ Nhiều nhà xưởng sau NAT/Firewall (không có VPN)** | **Cân nhắc thêm MQTT Cluster / Reverse Tunnel** | Nếu nhà xưởng không mở port gRPC vào được, Gateway tại xưởng có thể chủ động nối ra MQTT Cluster (EMQX) trên Cloud. Chỉ cần bổ sung thêm 1 Transport Adapter phía WCS mà không đổi kiến trúc lõi. |
+
+### 5.3. Lộ trình bổ sung khi lên Production thực tế
+1. **Background State Sync (`WatchState` / Heartbeat)**: đồng bộ `device_runtime` định kỳ 1–2s ngay cả khi thiết bị đứng yên để phát hiện tức thì `OFFLINE`, `E-Stop`, lỗi nguồn/pin.
+2. **Startup Reconciliation**: khi WCS khởi động lại, đối soát các job đang `RUNNING` với `QueryState` và command journal trên Gateway.
+3. **Multi-robot Traffic Lock**: mở rộng `WorldState` khóa thêm theo `node`/`segment` phía trước khi nhiều xe AMR/Shuttle chạy đồng thời trên cùng mặt sàn.
+4. **Outbox Publisher**: bật worker đọc `wcs.wcs_outbox` đẩy sự kiện có `sequence` tăng dần ra Kafka/Webhook cho WMS.

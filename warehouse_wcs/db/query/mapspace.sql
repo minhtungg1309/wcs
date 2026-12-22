@@ -157,6 +157,9 @@ ORDER BY sm.floor_no ASC, n.code ASC;
 -- name: DeleteNodesBySubMap :exec
 DELETE FROM wcs.nodes WHERE sub_map_id = $1;
 
+-- name: DeleteNodeByID :exec
+DELETE FROM wcs.nodes WHERE id = $1;
+
 -- name: UpsertEdge :one
 INSERT INTO wcs.edges (
     id, sub_map_id, from_node_id, to_node_id, edge_type,
@@ -213,6 +216,9 @@ SELECT * FROM wcs.stations WHERE map_version_id = $1 ORDER BY code ASC;
 -- name: DeleteStationsBySubMap :exec
 DELETE FROM wcs.stations WHERE sub_map_id = $1;
 
+-- name: DeleteStationByID :exec
+DELETE FROM wcs.stations WHERE id = $1;
+
 -- name: UpsertTopologyLink :one
 INSERT INTO wcs.topology_links (
     id, map_version_id, from_station_id, to_station_id, link_type,
@@ -233,8 +239,29 @@ SELECT * FROM wcs.topology_links WHERE map_version_id = $1 ORDER BY id ASC;
 -- name: DeleteTopologyLink :exec
 DELETE FROM wcs.topology_links WHERE id = $1;
 
+-- name: UpsertTrafficZone :one
+INSERT INTO wcs.traffic_zones (
+    id, map_version_id, sub_map_id, code, zone_type,
+    max_devices, node_codes, geometry, is_locked
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+ON CONFLICT (map_version_id, code) DO UPDATE
+SET sub_map_id  = EXCLUDED.sub_map_id,
+    zone_type   = EXCLUDED.zone_type,
+    max_devices = EXCLUDED.max_devices,
+    node_codes  = EXCLUDED.node_codes,
+    geometry    = EXCLUDED.geometry,
+    is_locked   = EXCLUDED.is_locked
+RETURNING *;
+
+-- name: GetTrafficZoneByID :one
+SELECT * FROM wcs.traffic_zones WHERE id = $1 LIMIT 1;
+
 -- name: ListTrafficZonesByVersion :many
 SELECT * FROM wcs.traffic_zones WHERE map_version_id = $1 ORDER BY code ASC;
+
+-- name: DeleteTrafficZone :exec
+DELETE FROM wcs.traffic_zones WHERE id = $1;
 
 -- -----------------------------------------------------------------------------
 -- 7. LOCATION CATALOG, BINDINGS & ACCESS POINTS
@@ -266,8 +293,8 @@ INSERT INTO wcs.location_bindings (
 )
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 ON CONFLICT (map_version_id, location_code) DO UPDATE
-SET catalog_id           = EXCLUDED.catalog_id,
-    external_location_id = EXCLUDED.external_location_id,
+SET catalog_id           = COALESCE(EXCLUDED.catalog_id, wcs.location_bindings.catalog_id),
+    external_location_id = COALESCE(EXCLUDED.external_location_id, wcs.location_bindings.external_location_id),
     location_type        = EXCLUDED.location_type,
     binding_type         = EXCLUDED.binding_type,
     physical_slot_ref    = EXCLUDED.physical_slot_ref,
@@ -292,6 +319,9 @@ WHERE lb.id IN (
     FROM wcs.binding_access_points bap
     WHERE bap.sub_map_id = $1
 );
+
+-- name: DeleteLocationBindingByID :exec
+DELETE FROM wcs.location_bindings WHERE id = $1;
 
 -- name: InsertBindingAccessPoint :one
 INSERT INTO wcs.binding_access_points (

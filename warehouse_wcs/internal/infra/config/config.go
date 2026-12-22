@@ -14,6 +14,11 @@ type Config struct {
 	Kafka    KafkaConfig    `mapstructure:"kafka"`
 	MQTT     MQTTConfig     `mapstructure:"mqtt"`
 	Engine   EngineConfig   `mapstructure:"engine"`
+	Gateway  GatewayConfig  `mapstructure:"gateway"`
+}
+
+type GatewayConfig struct {
+	SimulationEndpoint string `mapstructure:"simulation_endpoint"`
 }
 
 type ServerConfig struct {
@@ -39,6 +44,7 @@ type DatabaseConfig struct {
 }
 
 type RedisConfig struct {
+	Username string `mapstructure:"username"`
 	Addr     string `mapstructure:"addr"`
 	Password string `mapstructure:"password"`
 	DB       int    `mapstructure:"db"`
@@ -71,6 +77,7 @@ func Load(path string) (*Config, error) {
 	v := viper.New()
 	v.SetConfigFile(path)
 	v.AutomaticEnv()
+	v.SetDefault("gateway.simulation_endpoint", "127.0.0.1:9096")
 
 	if err := v.ReadInConfig(); err != nil {
 		return nil, fmt.Errorf("read config %s: %w", path, err)

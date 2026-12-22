@@ -1,0 +1,888 @@
+@import "tailwindcss";
+@import "overlayscrollbars/overlayscrollbars.css";
+
+html {
+    margin: 0;
+    padding: 0;
+}
+
+body {
+    margin: 0;
+    padding: 0;
+    background-color: #f8fafc;
+    color: #0f172a;
+    font-family: system-ui, -apple-system, sans-serif;
+}
+
+/* ===== Custom Toast Notification ===== */
+/* .ant-message {
+    position: fixed !important;
+    top: 24px !important;
+    right: 24px !important;
+    left: auto !important;
+    width: auto !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: flex-end !important;
+}
+*/
+.custom-toast-notice .ant-message-notice-content {
+    padding: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+}
+
+/* Override Ant default animations for custom toast */
+.custom-toast-notice.ant-move-up-enter,
+.custom-toast-notice.ant-move-up-appear {
+    animation: toast-slide-in 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards !important;
+}
+
+.custom-toast-notice.ant-move-up-leave {
+    animation: toast-fade-out 0.3s ease forwards !important;
+}
+
+@keyframes toast-slide-in {
+
+    /* Trạng thái bắt đầu */
+    0% {
+        /* ẩn bên ngoài và trong suốt */
+        transform: translateX(-100%);
+        opacity: 0;
+    }
+
+    /* Trạng thái kết thúc */
+    100% {
+        /* Phần tử lướt về lại đúng vị trí ban đầu của nó. */
+        transform: translateX(0);
+        opacity: 1;
+    }
+}
+
+@keyframes toast-fade-out {
+    0% {
+        transform: translateX(0);
+        opacity: 1;
+    }
+
+    100% {
+        transform: translateX(-50px);
+        opacity: 0;
+    }
+}
+
+.ant-message-notice-wrapper {
+    padding: 0 !important;
+}
+
+.ant-message-custom-content {
+    display: flex !important;
+    align-items: center !important;
+    gap: 0 !important;
+}
+
+/* Ẩn icon mặc định của Ant Design message */
+.ant-message-custom-content>.anticon {
+    display: none !important;
+}
+
+
+/* magin cho popup logout  */
+.custom-logout-popconfirm .ant-popconfirm-message {
+    margin: 8px 8px 0px 8px !important;
+}
+
+.custom-logout-popconfirm .ant-popconfirm-buttons {
+    padding-top: 24px !important;
+    margin-right: 8px !important;
+}
+
+.ant-collapse-panel.ant-collapse-panel-active {
+    border-top: 0px;
+}
+
+/* Remove default margin and padding from modal header */
+.ant-modal-header {
+    margin-bottom: 0 !important;
+    padding: 0 !important;
+}
+
+/* Xóa bo góc và viền kép tiếp giáp giữa header và body khi mở rộng Collapse panel */
+
+/* màu của nút đóng */
+.ant-modal-close-x {
+    color: #000000 !important;
+}
+
+/* xóa viền focus của nút đóng */
+.ant-modal-close:focus,
+.ant-modal-close:focus-visible,
+.ant-modal-close:hover {
+    outline: none !important;
+    box-shadow: none !important;
+}
+
+.ant-upload-select {
+    width: 80px !important;
+    height: 80px !important;
+    color: #545454 !important;
+
+}
+
+/* .ant-select-content-item {
+    margin-top: 4px;
+} */
+
+.ant-upload-wrapper {
+    --ant-upload-picture-card-size: 80px !important;
+}
+
+.custom-confirm-modal {
+    --ant-modal-content-padding: 0px !important;
+}
+
+.custom-confirm-modal .ant-modal-content,
+.custom-confirm-modal .ant-modal-container {
+    padding: 0 !important;
+}
+
+.ant-popover.notification-center-popover {
+    top: 70px !important;
+    right: 20px !important;
+    bottom: auto !important;
+    left: auto !important;
+    inset: 70px 20px auto auto !important;
+    width: 450px !important;
+    max-width: calc(100vw - 40px) !important;
+    box-sizing: border-box !important;
+}
+
+.ant-popover.notification-center-popover .ant-popover-content,
+.ant-popover.notification-center-popover .ant-popover-inner,
+.ant-popover.notification-center-popover .ant-popover-container {
+    width: 100% !important;
+    max-width: 100% !important;
+    box-sizing: border-box !important;
+}
+
+.ant-form-item-control-input-content,
+.ant-form-item-control-input {
+    min-height: 40px;
+    width: 100%;
+}
+
+/* Responsive Modal Styles */
+.responsive-modal {
+    max-width: 95vw !important;
+}
+
+@media (max-width: 768px) {
+    .responsive-modal .ant-modal-content {
+        padding: 16px 16px 24px 16px !important;
+    }
+
+    .ant-form-item-label {
+        padding-bottom: 4px !important;
+    }
+}
+
+
+
+.ant-col.ant-form-item-label.css-dev-only-do-not-override-tql0nm.css-var-_r_1s_ {
+    padding-bottom: 0px !important;
+}
+
+/* ===== HEADER ===== */
+.fixed-layout-table .ant-table-container,
+.fixed-layout-table .ant-table-content {
+    overflow: visible !important;
+}
+
+/* ===== HEADER — layout (màu/nền dùng token ConfigProvider) ===== */
+.fixed-layout-table .ant-table-thead>tr>th,
+.ant-table-thead>tr>th {
+    font-weight: 400 !important;
+    height: 45px !important;
+    font-size: 16px !important;
+    /* text-align: center !important; */
+}
+
+.ant-table-thead>tr>th .ant-table-column-sorters {
+    justify-content: center !important;
+}
+
+/* XÓA VẠCH TRẮNG GIỮA CÁC CỘT HEADER */
+.fixed-layout-table .ant-table-thead>tr>th::before {
+    display: none !important;
+}
+
+/* ẨN Ô BÙ SCROLLBAR GIẢ CỦA ANT DESIGN */
+.fixed-layout-table .ant-table-cell-scrollbar {
+    display: none !important;
+}
+
+/* ===== BODY ===== */
+.fixed-layout-table .ant-table-tbody>tr>td,
+.ant-table-tbody>tr>td {
+    color: #484848 !important;
+    font-size: 14px !important;
+    height: 38px !important;
+    font-weight: 400 !important;
+    box-sizing: border-box !important;
+    /* text-align: center !important; */
+}
+
+
+.fixed-layout-table .ant-table-tbody>tr>td .ant-space,
+.ant-table-tbody>tr>td .ant-space {
+    justify-content: center !important;
+    display: inline-flex !important;
+}
+
+.fixed-layout-table .ant-table-tbody>tr>td div[class*="flex"],
+.ant-table-tbody>tr>td div[class*="flex"] {
+    justify-content: center !important;
+}
+
+/* PHẢI ÉP HÀNG ĐO LƯỜNG VỀ 0 ĐỂ KHÔNG BỊ ẢNH HƯỞNG BỞI CHIỀU CAO 38PX TRÊN */
+.fixed-layout-table .ant-table-measure-row td {
+    display: none !important;
+}
+
+.fixed-layout-table .ant-table-tbody>tr.ant-table-row-selected>td {
+    background: #ffffff !important;
+}
+
+.fixed-layout-table .ant-table-tbody>tr:hover>td:not(.nested-child-table td),
+.fixed-layout-table .ant-table-tbody>tr.ant-table-row:hover>td:not(.nested-child-table td),
+.fixed-layout-table .ant-table-tbody>tr.ant-table-row-selected:hover>td:not(.nested-child-table td) {
+    background: #EAF6FF !important;
+}
+
+
+
+/* ===== FOOTER / PAGINATION ===== */
+.fixed-layout-table .ant-table-wrapper .ant-pagination,
+.fixed-layout-table .ant-pagination {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: flex-end !important;
+    flex-wrap: nowrap !important;
+    /* Cấm rớt dòng */
+    background-color: #ffffff !important;
+    margin: 0 !important;
+    padding: 8px 16px !important;
+    width: 100% !important;
+    min-width: 0 !important;
+}
+
+.fixed-layout-table .ant-pagination-total-text {
+    margin-right: auto !important;
+    font-size: 14px !important;
+    color: #404040 !important;
+    font-family: 'Roboto', sans-serif !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    flex: 1 1 0% !important;
+    /* 0% để ép buộc nó phải co lại trước thay vì đẩy rớt dòng */
+    min-width: 0 !important;
+}
+
+/* Nút Prev/Next và số trang */
+.fixed-layout-table .ant-pagination-prev,
+.fixed-layout-table .ant-pagination-next {
+    min-width: 34px !important;
+    width: 34px !important;
+    height: 34px !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+}
+
+.fixed-layout-table .ant-pagination-prev .ant-pagination-item-link,
+.fixed-layout-table .ant-pagination-next .ant-pagination-item-link,
+.fixed-layout-table .ant-pagination-item {
+    border: 1px solid #d9d9d9 !important;
+    font-size: 14px !important;
+    font-family: 'Roboto', sans-serif !important;
+    font-weight: 400 !important;
+    border-radius: 6px !important;
+    background-color: #ffffff !important;
+    min-width: 34px !important;
+    width: 34px !important;
+    height: 34px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    transition: all 0.3s !important;
+}
+
+/* Tùy chỉnh ô nhập số trang (quick jumper) bằng kích thước với nút số 1 */
+.fixed-layout-table .ant-pagination-options-quick-jumper {
+    display: inline-flex !important;
+    align-items: center !important;
+    height: 34px !important;
+    font-size: 14px !important;
+    font-family: 'Roboto', sans-serif !important;
+    color: #404040 !important;
+    margin-inline-start: 12px !important;
+}
+
+.fixed-layout-table .ant-pagination-options-quick-jumper input {
+    border: 1px solid #d9d9d9 !important;
+    font-size: 14px !important;
+    font-family: 'Roboto', sans-serif !important;
+    font-weight: 400 !important;
+    border-radius: 6px !important;
+    background-color: #ffffff !important;
+    width: 34px !important;
+    height: 34px !important;
+    text-align: center !important;
+    padding: 0 !important;
+    margin: 0 8px !important;
+    outline: none !important;
+    transition: all 0.3s !important;
+    box-sizing: border-box !important;
+}
+
+.fixed-layout-table .ant-pagination-item-active,
+.ant-pagination .ant-pagination-item-active {
+    border-color: #076EB8 !important;
+}
+
+.fixed-layout-table .ant-pagination-item-active a,
+.ant-pagination .ant-pagination-item-active a {
+    color: #076EB8 !important;
+    font-weight: 500 !important;
+}
+
+.fixed-layout-table .ant-pagination-item:hover,
+.ant-pagination .ant-pagination-item:hover {
+    border-color: #076EB8 !important;
+}
+
+.fixed-layout-table .ant-pagination-item:hover a,
+.ant-pagination .ant-pagination-item:hover a {
+    color: #076EB8 !important;
+}
+
+.fixed-layout-table .ant-pagination-prev:hover .ant-pagination-item-link,
+.fixed-layout-table .ant-pagination-next:hover .ant-pagination-item-link,
+.ant-pagination .ant-pagination-prev:hover .ant-pagination-item-link,
+.ant-pagination .ant-pagination-next:hover .ant-pagination-item-link {
+    color: #076EB8 !important;
+    border-color: #076EB8 !important;
+}
+
+.fixed-layout-table .ant-pagination-options-quick-jumper input:hover,
+.fixed-layout-table .ant-pagination-options-quick-jumper input:focus {
+    border-color: #076EB8 !important;
+}
+
+/* Tùy chỉnh bộ chọn kích thước trang (size changer) đồng bộ chiều cao 34px */
+.fixed-layout-table .ant-pagination-options-size-changer .ant-select-selector {
+    height: 34px !important;
+    padding: 0 8px !important;
+    border-radius: 6px !important;
+    display: flex !important;
+    align-items: center !important;
+    border-color: #d9d9d9 !important;
+}
+
+.fixed-layout-table .ant-pagination-options-size-changer .ant-select-selector:hover,
+.fixed-layout-table .ant-pagination-options-size-changer .ant-select-selector:focus {
+    border-color: #076EB8 !important;
+}
+
+/* Responsive Pagination for Smaller Viewports */
+@media (max-width: 768px) {
+
+    .fixed-layout-table .ant-table-wrapper .ant-pagination,
+    .fixed-layout-table .ant-pagination {
+        padding: 0px 4px !important;
+        gap: 2px !important;
+    }
+
+    .fixed-layout-table .ant-pagination-total-text {
+        font-size: 12px !important;
+    }
+
+    .fixed-layout-table .ant-pagination-prev,
+    .fixed-layout-table .ant-pagination-next {
+        min-width: 20px !important;
+        width: 20px !important;
+        height: 20px !important;
+    }
+
+    .fixed-layout-table .ant-pagination-prev .ant-pagination-item-link,
+    .fixed-layout-table .ant-pagination-next .ant-pagination-item-link,
+    .fixed-layout-table .ant-pagination-item {
+        min-width: 20px !important;
+        width: 20px !important;
+        height: 20px !important;
+        font-size: 10px !important;
+        border-radius: 4px !important;
+    }
+
+    .fixed-layout-table .ant-pagination-options {
+        display: none !important;
+    }
+}
+
+/* Trạng thái Active và Hover khớp với màu theme của chuyển trang  */
+.fixed-layout-table .ant-pagination-item-active {
+    border-color: #076EB8 !important;
+}
+
+.fixed-layout-table .ant-pagination-item-active a {
+    color: #076EB8 !important;
+    font-weight: 500 !important;
+}
+
+.fixed-layout-table .ant-pagination-item:hover a {
+    color: #076EB8 !important;
+}
+
+.ant-tag {
+    background-color: #ffffff;
+    padding: 0px 10px;
+}
+
+/* Custom Upload Avatar - Tràn viền */
+.avatar-uploader-full .ant-upload-list-item-container,
+.avatar-uploader-full .ant-upload-list-item {
+    padding: 0 !important;
+}
+
+/*  tắt ô vuông thừa
+ */
+.avatar-uploader-full .ant-upload-list-item::before {
+    position: static !important;
+}
+
+.avatar-uploader-full .ant-upload-list-item-thumbnail img {
+    object-fit: cover !important;
+    width: 100% !important;
+    height: 100% !important;
+}
+
+.avatar-uploader-full .ant-upload-select-picture-card {
+    background-color: #fafafa;
+}
+
+/*  chiều rộng (độ dày) thanh cuộn scroll */
+.os-scrollbar-vertical .os-scrollbar-handle {
+    width: 8px !important;
+}
+
+.os-scrollbar-horizontal .os-scrollbar-handle {
+    height: 8px !important;
+}
+
+.os-scrollbar-handle {
+    background-color: #d9d9d9 !important;
+    border-radius: 4px !important;
+}
+
+/* Đưa thanh cuộn sát rạt mép bên phải và bên dưới của workflow steps*/
+.os-scrollbar {
+    padding: 0 !important;
+}
+
+.os-scrollbar-vertical {
+    right: 0 !important;
+    width: 8px !important;
+}
+
+.os-scrollbar-horizontal {
+    bottom: 0 !important;
+    height: 8px !important;
+}
+
+
+
+
+/* Tránh scrollbar đè lên header của permission table */
+.permission-scroll-container .os-scrollbar-vertical {
+    top: 42px !important;
+}
+
+.permission-table .ant-table-thead>tr>th {
+    background-color: #076EB8 !important;
+    color: white !important;
+    font-weight: 400 !important;
+    font-size: 16px !important;
+    padding: 8px 12px !important;
+    border-inline-end: none !important;
+    border-right: none !important;
+}
+
+.permission-table .ant-table-thead>tr>th.ant-table-cell-scrollbar {
+    background-color: #076EB8 !important;
+    box-shadow: none !important;
+}
+
+/* td.ant-table-cell {
+    align-items: center !important;
+    justify-content: center !important;
+    display: flex !important;
+} */
+
+
+.permission-table .ant-table-measure-row {
+    display: none !important;
+}
+
+.permission-table .ant-table-thead>tr>th::before {
+    display: none !important;
+}
+
+.permission-table .ant-table-tbody>tr.parent-row {
+    background-color: #EAF6FF !important;
+    font-weight: 500 !important;
+    font-size: 14px !important;
+}
+
+.permission-table .ant-table-tbody>tr.parent-row td {
+    background-color: #EAF6FF !important;
+    border-inline-end: none !important;
+    border-right: none !important;
+}
+
+.permission-table .ant-table-tbody>tr>td {
+    padding: 6px 12px !important;
+    vertical-align: middle !important;
+}
+
+@media (max-width: 1024px) {
+    .mobile-warehouse-name {
+        display: none !important;
+    }
+}
+
+@media (max-width: 768px) {
+    .mobile-title {
+        display: none !important;
+    }
+
+    .mobile-toggle-btn {
+        width: 48px !important;
+    }
+
+    .mobile-logo-wrapper {
+        width: 120px !important;
+    }
+
+    .mobile-warehouse-btn {
+        padding: 4px 8px !important;
+        gap: 6px !important;
+    }
+
+    .mobile-header-padding {
+        padding-right: 12px !important;
+    }
+
+    .mobile-header-actions {
+        gap: 10px !important;
+    }
+
+    .mobile-user-name,
+    .mobile-user-arrow {
+        display: none !important;
+    }
+}
+
+@media (max-width: 480px) {
+    .mobile-logo-wrapper {
+        width: 100px !important;
+    }
+
+    .mobile-warehouse-btn {
+        padding: 4px 4px !important;
+        gap: 4px !important;
+    }
+
+    .mobile-header-padding {
+        padding-right: 8px !important;
+    }
+
+    .mobile-header-actions {
+        gap: 8px !important;
+    }
+}
+
+/* Tùy chỉnh OverlayScrollbars để thanh cuộn lơ lửng */
+.os-theme-dark.os-theme-hover {
+    --os-size: 8px;
+    --os-handle-bg: #d9d9d9;
+    --os-handle-bg-hover: #c1c1c1;
+    --os-handle-bg-active: #a8a8a8;
+}
+
+/* Sửa lỗi tràn thẻ (tag overflow) của Ant Design Select mode multiple */
+.ant-select-multiple {
+    height: auto !important;
+    min-height: 40px;
+
+}
+
+.ant-select-multiple .ant-select-selector {
+    height: auto !important;
+    min-height: 40px !important;
+    padding-top: 3px !important;
+    padding-bottom: 3px !important;
+    align-items: center !important;
+}
+
+/* Fix lỗi icon xóa có nền xám (dấu x) trong Select multiple tag */
+.ant-select-selection-item-remove {
+    background: transparent !important;
+    color: #999 !important;
+}
+
+.ant-select-selection-item-remove:hover {
+    color: #ff4d4f !important;
+}
+
+.ant-select-selection-item-remove>* {
+    background: transparent !important;
+}
+
+/* Xóa viền focus (khoảng trắng/viền thừa) khi Alt + Tab hoặc quay lại trang cho Segmented */
+.ant-segmented,
+.ant-segmented *,
+.ant-segmented *:focus,
+.ant-segmented *:focus-visible,
+.ant-segmented *:focus-within,
+.ant-segmented *::after,
+.ant-segmented *::before,
+.ant-segmented-item::after,
+.ant-segmented-item::before {
+    outline: none !important;
+    box-shadow: none !important;
+}
+
+/* Xóa viền focus của Ant Design Switch */
+.ant-switch,
+.ant-switch:focus,
+.ant-switch:focus-visible,
+.ant-switch:focus-within {
+    outline: none !important;
+    box-shadow: none !important;
+}
+
+/* Màu chữ trong các tùy chọn Select dropdown popup */
+.ant-select-item-option-content {
+    color: #545454 !important;
+}
+
+/* .ant-table-cell {
+    /* text-align: center; */
+/* display: flex;
+height: 100vh;
+align-items: center;
+justify-content: center;
+} */
+
+/* Tự động căn giữa cụm nút Hành động của cột cuối cùng (sử dụng ant-space) */
+.fixed-layout-table .ant-table-tbody>tr>td:last-child .ant-space {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+}
+
+.ant-segmented-item-label {
+    height: 35px !important;
+
+}
+
+/* Mặc định giới hạn chiều cao menu xổ xuống tránh bị bung toàn màn hình */
+.rc-virtual-list-holder {
+    max-height: 250px !important;
+    overflow-y: auto !important;
+}
+
+/* KHI MENU ĐƯỢC BỌC BỞI OverlayScrollbarsComponent: 
+   Tắt thanh cuộn mặc định bên trong để tránh lỗi "scroll đè scroll" */
+/* .os-viewport .rc-virtual-list-holder {
+    max-height: none !important;
+    overflow: hidden !important;
+} */
+
+/* Bỏ padding cho hàng mở rộng (expanded row) */
+.no-padding-expanded-row>td.ant-table-cell {
+    padding: 0 !important;
+}
+
+/* Padding 6px cho checkbox ở bảng con */
+.nested-child-table .ant-table-selection-column {
+    width: 40px !important;
+}
+
+/* Custom header cho bảng con */
+.nested-child-table .ant-table-thead>tr>th {
+    background-color: #e8f4ff !important;
+    color: #076eb8 !important;
+    font-size: 16px !important;
+    font-weight: 400 !important;
+}
+
+
+
+/* ::-webkit-scrollbar-thumb {
+    background: #c1c1c1;
+    border-radius: 8px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: #a8a8a8;
+} */
+
+/* Custom scrollbar class for components that need styled scrollbars (like WarehouseMap) */
+.custom-scrollbar::-webkit-scrollbar {
+    height: 6px;
+    width: 6px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-track {
+    background: #f1f1f1;
+    border-radius: 10px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb {
+    background: #d1d1d1;
+    border-radius: 10px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+    background: #b1b1b1;
+}
+
+/* Đổi màu thanh cuộn giả của Ant Design Select (rc-virtual-list) */
+.rc-virtual-list-scrollbar-thumb {
+    background: #d9d9d9 !important;
+    width: 8px !important;
+}
+
+
+/* Custom Ant Design Sidebar Submenu Down Chevron */
+.ant-menu-submenu-arrow {
+    color: #076EB8 !important;
+}
+
+/* Hide the submenu down chevron when the sidebar is shrunk on smaller screens */
+@media (max-width: 1024px) {
+    .ant-menu-submenu-arrow {
+        display: none !important;
+    }
+}
+
+/* ==========================================================================
+   CUSTOM APP FULLSCREEN MODE
+   ========================================================================== */
+.app-fullscreen-mode .ant-layout-header,
+.app-fullscreen-mode header,
+.app-fullscreen-mode .ant-layout-sider,
+.app-fullscreen-mode .ant-layout-footer {
+    display: none !important;
+}
+
+.app-fullscreen-mode .ant-layout {
+    height: 100vh !important;
+    width: 100vw !important;
+}
+
+/* Scoped layout overrides for main content wrapper */
+.app-fullscreen-mode .mobile-content-padding {
+    padding: 0 !important;
+    margin: 0 !important;
+    background: transparent !important;
+}
+
+.app-fullscreen-mode .mobile-content-padding>div {
+    padding: 0 !important;
+    background: transparent !important;
+    border-radius: 0 !important;
+    overflow: hidden !important;
+    border: none !important;
+}
+
+/* Hide warehouse static view page headers */
+.app-fullscreen-mode .mobile-content-padding h2.shrink-0 {
+    display: none !important;
+}
+
+.app-fullscreen-mode .mobile-content-padding .border-\[\#D6E4F0\] {
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+}
+
+.app-fullscreen-mode .mobile-content-padding .rounded-xl {
+    border-radius: 0 !important;
+}
+
+/* Fix line-height of Ant Design Picker inputs */
+.ant-picker .ant-picker-input>input {
+    line-height: unset !important;
+    color: #484848 !important;
+}
+
+/* Ẩn các control trong JobsTable khi ở chế độ mobile và sidebar đang mở */
+@media (max-width: 1024px) {
+    body.sidebar-expanded .mobile-hide-on-sidebar {
+        display: none !important;
+    }
+}
+
+/* ẩn thanh cuộn nhưng vẫn có thể cuộn */
+.ant-modal-wrap.ant-modal-centered {
+    overflow-y: auto;
+    -ms-overflow-style: none;
+    /* IE and Edge */
+    scrollbar-width: none;
+    /* Firefox */
+}
+
+/* ẩn thanh cuộn nhưng vẫn có thể cuộn */
+.ant-modal-wrap.ant-modal-centered::-webkit-scrollbar {
+    display: none;
+    /* Chrome, Safari and Opera */
+}
+
+/* Custom class to hide scrollbars globally while keeping scrolling functional */
+.no-scrollbar::-webkit-scrollbar {
+    display: none;
+}
+
+.no-scrollbar {
+    -ms-overflow-style: none;
+    /* IE and Edge */
+    scrollbar-width: none;
+    /* Firefox */
+}
+
+
+.rc-virtual-list-holder {
+    overflow-y: hidden !important;
+}
+
+/* Triệt tiêu khoảng trống thừa 13px do ant-table-measure-row sinh ra */
+tr.ant-table-measure-row,
+.ant-table-measure-row {
+    visibility: collapse !important;
+    line-height: 0 !important;
+    font-size: 0 !important;
+    height: 0 !important;
+    border: none !important;
+}
+
+tr.ant-table-measure-row td,
+.ant-table-measure-row td {
+    padding: 0 !important;
+    border: none !important;
+    height: 0 !important;
+    line-height: 0 !important;
+    font-size: 0 !important;
+}

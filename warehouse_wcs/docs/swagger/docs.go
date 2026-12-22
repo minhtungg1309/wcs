@@ -15,6 +15,96 @@ const docTemplate = `{
     "host": "{{.Host}}",
     "basePath": "{{.BasePath}}",
     "paths": {
+        "/executions/{execution_id}": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Execution"
+                ],
+                "summary": "Get execution job details, movements, and outbox events",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Execution UUID or external_execution_id",
+                        "name": "execution_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.Envelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/executions/{execution_id}/cancel": {
+            "post": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Execution"
+                ],
+                "summary": "Request cancellation of a running execution job",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Execution UUID or external_execution_id",
+                        "name": "execution_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.Envelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/executions/{execution_id}/events": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Execution"
+                ],
+                "summary": "Poll outbox events for an execution after a sequence number",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Execution UUID or external_execution_id",
+                        "name": "execution_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Return events with sequence \u003e after_sequence",
+                        "name": "after_sequence",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.Envelope"
+                        }
+                    }
+                }
+            }
+        },
         "/healthz": {
             "get": {
                 "description": "Check WCS server liveness",
@@ -393,6 +483,179 @@ const docTemplate = `{
                 }
             }
         },
+        "/sites/{site_id}/devices": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Devices"
+                ],
+                "summary": "List devices \u0026 live runtime of a site",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Site UUID",
+                        "name": "site_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.Envelope"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Devices"
+                ],
+                "summary": "Create or update a device (auto-initializes runtime)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Site UUID",
+                        "name": "site_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Device payload",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/device.UpsertDeviceInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.Envelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/sites/{site_id}/devices/{device_id}": {
+            "delete": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Devices"
+                ],
+                "summary": "Delete a device",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Site UUID",
+                        "name": "site_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Device UUID",
+                        "name": "device_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.Envelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/sites/{site_id}/executions": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Execution"
+                ],
+                "summary": "List recent execution jobs of a site",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Site UUID",
+                        "name": "site_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Max results (default 50)",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/response.Envelope"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Execution"
+                ],
+                "summary": "Create execution job (GOAL_BASED or EXPLICIT_PLAN; auto-runs in SIMULATION mode)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Site UUID",
+                        "name": "site_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Execution request",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/execution.CreateExecutionInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/response.Envelope"
+                        }
+                    }
+                }
+            }
+        },
         "/sites/{site_id}/locations/export": {
             "get": {
                 "produces": [
@@ -515,6 +778,34 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Envelope"
+                        }
+                    }
+                }
+            }
+        },
+        "/sites/{site_id}/runtime": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Runtime"
+                ],
+                "summary": "Get live runtime snapshot (devices, load units, recent jobs) for monitoring",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Site UUID",
+                        "name": "site_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/response.Envelope"
                         }
@@ -667,6 +958,23 @@ const docTemplate = `{
                 "CoordContinuousMM"
             ]
         },
+        "domain.DeviceClass": {
+            "type": "string",
+            "enum": [
+                "CARRIER",
+                "LIFTER",
+                "CONVEYOR",
+                "STATION_IO",
+                "SUB_GATEWAY"
+            ],
+            "x-enum-varnames": [
+                "DeviceClassCarrier",
+                "DeviceClassLifter",
+                "DeviceClassConveyor",
+                "DeviceClassStationIO",
+                "DeviceClassSubGateway"
+            ]
+        },
         "domain.DispatchOwner": {
             "type": "string",
             "enum": [
@@ -716,6 +1024,151 @@ const docTemplate = `{
                 "SiteModeAuto",
                 "SiteModeMaintenance"
             ]
+        },
+        "execution.CreateExecutionInput": {
+            "type": "object",
+            "required": [
+                "load_unit_code"
+            ],
+            "properties": {
+                "environment": {
+                    "type": "string"
+                },
+                "execution_attempt": {
+                    "type": "integer"
+                },
+                "execution_id": {
+                    "type": "string"
+                },
+                "external_payload": {
+                    "type": "object"
+                },
+                "from_location_id": {
+                    "type": "string"
+                },
+                "job_id": {
+                    "type": "string"
+                },
+                "load_attributes": {
+                    "type": "object"
+                },
+                "load_unit_code": {
+                    "type": "string"
+                },
+                "load_unit_type": {
+                    "type": "string"
+                },
+                "map_version_id": {
+                    "type": "string"
+                },
+                "movements": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/execution.MovementPlanInput"
+                    }
+                },
+                "operation_type": {
+                    "type": "string"
+                },
+                "planning_mode": {
+                    "type": "string"
+                },
+                "priority": {
+                    "type": "integer"
+                },
+                "step_delay_ms": {
+                    "type": "integer"
+                },
+                "to_location_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "execution.MovementPlanInput": {
+            "type": "object",
+            "required": [
+                "from_location_id",
+                "to_location_id"
+            ],
+            "properties": {
+                "from_location_id": {
+                    "type": "string"
+                },
+                "load_unit_code": {
+                    "type": "string"
+                },
+                "movement_id": {
+                    "type": "string"
+                },
+                "to_location_id": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string"
+                }
+            }
+        },
+        "device.UpsertDeviceInput": {
+            "type": "object",
+            "required": [
+                "area_id",
+                "device_class",
+                "name",
+                "sn"
+            ],
+            "properties": {
+                "area_id": {
+                    "type": "string"
+                },
+                "capabilities": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "config": {
+                    "type": "object"
+                },
+                "connect_type": {
+                    "type": "string"
+                },
+                "control_mode": {
+                    "type": "string"
+                },
+                "device_class": {
+                    "$ref": "#/definitions/domain.DeviceClass"
+                },
+                "driver": {
+                    "type": "string"
+                },
+                "endpoint": {
+                    "type": "string"
+                },
+                "is_enabled": {
+                    "type": "boolean"
+                },
+                "max_weight_kg": {
+                    "type": "number"
+                },
+                "mode": {
+                    "type": "string"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "sn": {
+                    "type": "string"
+                },
+                "transport": {
+                    "type": "string"
+                },
+                "vendor": {
+                    "type": "string"
+                }
+            }
         },
         "mapspace.LayoutBindingInput": {
             "type": "object",

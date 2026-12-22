@@ -1,0 +1,1033 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Thiết Kế Cơ Sở Dữ Liệu (ERD) — THACO Steel Plate WMS</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --background: #f5f5f5;
+      --content: #f8fafc;
+      --card: #ffffff;
+      --border: rgba(45, 49, 66, 0.14);
+      --foreground: #2d3142;
+      --muted-foreground: #5a6580;
+      --placeholder: #8c96a9;
+      --primary: #076eb8;
+      --primary-foreground: #ffffff;
+      --chart-1: #076eb8;
+      --chart-2: #16a34a;
+      --chart-3: #d97706;
+      --chart-4: #bf4520;
+      --chart-5: #7c3aed;
+      --chart-6: #0d9488;
+      --font-sans: 'Geist', 'Segoe UI', system-ui, sans-serif;
+      --font-serif: 'Instrument Serif', 'Noto Serif', Georgia, serif;
+      --font-mono: 'Geist Mono', ui-monospace, SFMono-Regular, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--background);
+      color: var(--foreground);
+      line-height: 1.5;
+      min-height: 100vh;
+    }
+
+    .page {
+      max-width: 100%;
+      width: 100%;
+      margin: 0 auto;
+      padding: 16px 20px 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .doc-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+      padding-bottom: 18px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--muted-foreground);
+      margin-bottom: 6px;
+    }
+
+    h1 {
+      font-family: var(--font-serif);
+      font-size: 32px;
+      font-weight: 400;
+      line-height: 1.15;
+      color: var(--foreground);
+    }
+
+    .subtitle {
+      font-size: 13px;
+      color: var(--muted-foreground);
+      margin-top: 6px;
+    }
+
+    .stats {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .stat-pill {
+      padding: 6px 12px;
+      border-radius: 8px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      font-size: 12px;
+    }
+
+    .stat-pill span { color: var(--muted-foreground); }
+    .stat-pill strong { margin-left: 6px; font-family: var(--font-mono); }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .tab-btn {
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 500;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--muted-foreground);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .tab-btn:hover { color: var(--foreground); border-color: var(--primary); }
+    .tab-btn.active {
+      background: var(--primary);
+      color: var(--primary-foreground);
+      border-color: var(--primary);
+    }
+
+    .search-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .search-input {
+      width: 260px;
+      padding: 7px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      font-size: 12px;
+      color: var(--foreground);
+      outline: none;
+    }
+
+    .search-input:focus { border-color: var(--primary); }
+
+    .workspace {
+      display: grid;
+      grid-template-columns: 1fr 340px;
+      gap: 14px;
+      align-items: stretch;
+    }
+
+    .workspace.inspector-hidden {
+      grid-template-columns: 1fr;
+    }
+
+    .workspace.inspector-hidden .inspector {
+      display: none;
+    }
+
+    @media (max-width: 1120px) {
+      .workspace { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+
+    .canvas-card {
+      display: flex;
+      flex-direction: column;
+      min-height: calc(100vh - 190px);
+    }
+
+    .canvas-card.is-fullscreen {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      border-radius: 0;
+      border: none;
+      height: 100vh;
+      width: 100vw;
+      min-height: 100vh;
+    }
+
+    .canvas-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 16px;
+      border-bottom: 1px solid var(--border);
+      font-size: 12px;
+    }
+
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--muted-foreground);
+    }
+
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 3px;
+      display: inline-block;
+    }
+
+    .zoom-controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--font-mono);
+      color: var(--muted-foreground);
+    }
+
+    .zoom-btn {
+      padding: 2px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--foreground);
+      cursor: pointer;
+    }
+
+    .svg-viewport {
+      width: 100%;
+      flex: 1;
+      overflow: auto;
+      background: var(--content);
+      padding: 16px;
+      height: calc(100vh - 240px);
+      min-height: 540px;
+      cursor: grab;
+      user-select: none;
+    }
+
+    .svg-viewport.is-panning {
+      cursor: grabbing;
+    }
+
+    .canvas-card.is-fullscreen .svg-viewport {
+      height: calc(100vh - 48px);
+      max-height: none;
+    }
+
+    .inspector {
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      max-height: calc(100vh - 190px);
+      overflow-y: auto;
+    }
+
+    .erd-node { cursor: grab; transition: opacity 0.18s ease; }
+    .erd-node.is-dragging { cursor: grabbing; }
+    .erd-node.dimmed { opacity: 0.2; }
+    .erd-edge { fill: none; transition: opacity 0.18s ease, stroke-width 0.18s ease; }
+    .erd-edge.dimmed { opacity: 0.08; }
+    .erd-edge.highlighted { opacity: 1; }
+
+    .insp-label {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: var(--muted-foreground);
+    }
+
+    .insp-title {
+      font-size: 16px;
+      font-weight: 700;
+      margin-top: 2px;
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .insp-desc {
+      font-size: 12px;
+      color: var(--muted-foreground);
+      margin-top: 4px;
+    }
+
+    .insp-section-title {
+      font-size: 12px;
+      font-weight: 600;
+      margin-bottom: 6px;
+    }
+
+    .col-list {
+      border-radius: 8px;
+      background: var(--content);
+      border: 1px solid var(--border);
+      padding: 4px 12px;
+    }
+
+    .col-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 0;
+      border-bottom: 1px solid var(--border);
+      font-size: 12px;
+    }
+
+    .col-row:last-child { border-bottom: none; }
+    .col-name { font-family: var(--font-mono); font-weight: 500; }
+    .col-type { font-family: var(--font-mono); font-size: 11px; color: var(--muted-foreground); }
+
+    .flag {
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--muted-foreground);
+    }
+
+    .flag.pk {
+      background: var(--primary);
+      color: var(--primary-foreground);
+      border-color: var(--primary);
+    }
+
+    .rel-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .rel-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--content);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--foreground);
+      cursor: pointer;
+    }
+
+    .rel-chip:hover { border-color: var(--primary); color: var(--primary); }
+
+    .invariants {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+    }
+
+    @media (max-width: 1120px) {
+      .invariants { grid-template-columns: repeat(2, 1fr); }
+    }
+
+    @media (max-width: 720px) {
+      .invariants { grid-template-columns: 1fr; }
+    }
+
+    .inv-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+    }
+
+    .inv-eyebrow {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      margin-bottom: 4px;
+    }
+
+    .inv-title {
+      font-size: 14px;
+      font-weight: 600;
+      margin-bottom: 6px;
+    }
+
+    .inv-card p {
+      font-size: 12px;
+      color: var(--muted-foreground);
+      line-height: 1.6;
+    }
+
+    code {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      background: rgba(45, 49, 66, 0.06);
+      padding: 1px 4px;
+      border-radius: 4px;
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <header class="doc-header">
+      <div>
+        <div class="eyebrow">PostgreSQL · Prisma Schema · THACO Steel Plate WMS v9.2</div>
+        <h1>Sơ Đồ Thiết Kế Cơ Sở Dữ Liệu (ERD)</h1>
+        <p class="subtitle">Nhấn vào bất kỳ bảng nào trên sơ đồ để làm nổi bật quan hệ khóa ngoại (FK) và xem chi tiết cột, ràng buộc duy nhất &amp; nghiệp vụ.</p>
+      </div>
+      <div class="stats">
+        <div class="stat-pill"><span>Tổng bảng:</span><strong id="stat-tables">35</strong></div>
+        <div class="stat-pill"><span>Quan hệ FK:</span><strong id="stat-rels">0</strong></div>
+        <div class="stat-pill"><span>Miền nghiệp vụ:</span><strong>6</strong></div>
+      </div>
+    </header>
+
+    <div class="toolbar">
+      <div id="domain-tabs" class="tabs"></div>
+      <div class="search-group">
+        <input id="search-input" type="text" class="search-input" placeholder="Tìm bảng hoặc tên cột..." />
+        <button id="reset-btn" type="button" class="tab-btn">Đặt lại</button>
+      </div>
+    </div>
+
+    <div id="workspace" class="workspace">
+      <section id="canvas-card" class="card canvas-card">
+        <div class="canvas-bar">
+          <div class="legend">
+            <strong style="color: var(--foreground)">Miền:</strong>
+            <span class="legend-item"><span class="dot" style="background: var(--chart-1)"></span>Kho &amp; Bản đồ 2D</span>
+            <span class="legend-item"><span class="dot" style="background: var(--chart-2)"></span>Vật tư &amp; Quy cách</span>
+            <span class="legend-item"><span class="dot" style="background: var(--chart-3)"></span>Khay &amp; Tồn kho</span>
+            <span class="legend-item"><span class="dot" style="background: var(--chart-6)"></span>Phiếu &amp; Phê duyệt</span>
+            <span class="legend-item"><span class="dot" style="background: var(--chart-4)"></span>Lệnh &amp; Thông báo</span>
+            <span class="legend-item"><span class="dot" style="background: var(--chart-5)"></span>Auth &amp; RBAC</span>
+          </div>
+          <div class="zoom-controls">
+            <button id="zoom-out" type="button" class="zoom-btn" title="Thu nhỏ">-</button>
+            <span id="zoom-label" style="width: 44px; text-align: center;">100%</span>
+            <button id="zoom-in" type="button" class="zoom-btn" title="Phóng to">+</button>
+            <button id="zoom-fit" type="button" class="zoom-btn" title="Vừa màn hình">Vừa khung</button>
+            <button id="toggle-inspector" type="button" class="zoom-btn" title="Ẩn/hiện chi tiết bảng">Ẩn chi tiết</button>
+            <button id="toggle-fullscreen" type="button" class="zoom-btn" style="background: var(--primary); color: #fff; border-color: var(--primary);" title="Mở toàn màn hình (Esc để thoát)">⛶ Toàn màn hình</button>
+          </div>
+        </div>
+        <div id="svg-viewport" class="svg-viewport">
+          <svg id="erd-svg" xmlns="http://www.w3.org/2000/svg" style="display: block;"></svg>
+        </div>
+      </section>
+
+      <aside class="card inspector">
+        <div>
+          <div class="insp-label">Chi tiết bảng</div>
+          <h2 id="insp-title" class="insp-title">Chọn một bảng trên sơ đồ</h2>
+          <p id="insp-desc" class="insp-desc">Nhấn vào bảng bất kỳ để xem đầy đủ các cột, khóa chính/khóa ngoại và quan hệ liên kết.</p>
+        </div>
+        <div id="insp-body" style="display: flex; flex-direction: column; gap: 12px;"></div>
+      </aside>
+    </div>
+
+    <section class="invariants">
+      <div class="inv-card">
+        <div class="inv-eyebrow" style="color: var(--chart-1)">01 · UNIFIED 2D GRID</div>
+        <div class="inv-title">Lưới 2D chung (Tower + Floor)</div>
+        <p><code>nodes</code> và <code>locations</code> quan hệ 1–1 (<code>node_id @unique</code>). Ô kệ tháp có <code>tower_id != null</code>, mặt sàn có <code>tower_id = null</code>. Thứ tự lấp đầy module dùng <code>towers.tower_order</code>.</p>
+      </div>
+      <div class="inv-card">
+        <div class="inv-eyebrow" style="color: var(--chart-3)">02 · WHOLE-TRAY STOCK</div>
+        <div class="inv-title">Tồn kho nguyên khay &amp; Cổng Handoff</div>
+        <p>Mỗi <code>trays</code> gắn đúng 1 <code>material_specification_id</code>, 1 ô lưu trữ (<code>location_id @unique</code>) và 1 cổng chờ (<code>handoff_location_id @unique</code>). Biến động tồn ghi nhật ký vào <code>tray_stock_transactions</code>.</p>
+      </div>
+      <div class="inv-card">
+        <div class="inv-eyebrow" style="color: var(--chart-4)">03 · DOUBLE-DEEP &amp; BATCH OUTBOUND</div>
+        <div class="inv-title">Đẩy/kéo dồn &amp; Nhóm xuất tuần tự</div>
+        <p><code>jobs.outbound_steps</code> (JSONB) lưu kế hoạch kéo dồn/buffer. Các lệnh xuất nhiều khay liên kết bằng <code>@@unique([outbound_batch_id, outbound_batch_position])</code> để chạy tuần tự an toàn.</p>
+      </div>
+      <div class="inv-card">
+        <div class="inv-eyebrow" style="color: var(--chart-6)">04 · ORDERS &amp; APPROVAL WORKFLOW</div>
+        <div class="inv-title">Phiếu nhập/xuất &amp; Duyệt nhiều cấp</div>
+        <p><code>orders</code> tách riêng <code>approval_status</code> (phê duyệt chứng từ) và <code>execution_status</code> (tiến độ kho). <code>order_items</code> quản lý nguyên tấm &amp; tùy chọn chỉ định <code>tray_id</code>, truy vết xuống <code>jobs</code> và <code>tray_stock_transactions</code>.</p>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const DOMAINS = {
+      all:       { label: 'Tất cả (35)',           colorVar: '--primary' },
+      warehouse: { label: 'Kho & Bản đồ (8)',      colorVar: '--chart-1' },
+      material:  { label: 'Vật tư (3)',            colorVar: '--chart-2' },
+      tray:      { label: 'Khay & Tồn kho (5)',    colorVar: '--chart-3' },
+      order:     { label: 'Phiếu & Phê duyệt (6)', colorVar: '--chart-6' },
+      ops:       { label: 'Lệnh & TB (2)',         colorVar: '--chart-4' },
+      auth:      { label: 'Auth & RBAC (11)',      colorVar: '--chart-5' },
+    };
+
+    const TABLES = [
+      { id: 'warehouses', domain: 'warehouse', x: 30, y: 30, desc: 'Kho vật lý (MANUAL / AUTOMATED). Gốc phạm vi dữ liệu cho tháp, khu vực, vị trí, khay và job.', cols: [
+        { name: 'id', type: 'uuid', flags: ['PK'] }, { name: 'code', type: 'varchar(100)', flags: ['UQ'] }, { name: 'name', type: 'varchar(255)' }, { name: 'warehouse_type', type: 'varchar(32)' }, { name: 'number_tower', type: 'smallint' }, { name: 'total_position', type: 'int' }, { name: 'is_deleted', type: 'boolean' },
+      ]},
+      { id: 'warehouse_elevations', domain: 'warehouse', x: 30, y: 245, desc: 'Kích thước lưới 2D chung duy nhất (rows × columns × cell_size) cho toàn bộ kho.', cols: [
+        { name: 'warehouse_id', type: 'uuid', flags: ['PK', 'FK'] }, { name: 'rows', type: 'int' }, { name: 'columns', type: 'int' }, { name: 'cell_size', type: 'decimal(5,2)' },
+      ]},
+      { id: 'towers', domain: 'warehouse', x: 295, y: 30, desc: 'Tháp kệ vật lý (M1, M2...). tower_order xác định thứ tự nhập tuần tự đầy M1 rồi sang M2.', cols: [
+        { name: 'id', type: 'uuid', flags: ['PK'] }, { name: 'warehouse_id', type: 'uuid', flags: ['FK'] }, { name: 'code', type: 'varchar(100)' }, { name: 'name', type: 'varchar(255)' }, { name: 'tower_order', type: 'int' }, { name: 'status', type: 'varchar(32)' }, { name: 'plc_ip_address', type: 'varchar(50)' }, { name: 'max_capacity_kg', type: 'decimal(12,2)' },
+      ]},
+      { id: 'zone_types', domain: 'warehouse', x: 30, y: 405, desc: 'Danh mục loại khu vực chức năng (STORAGE, INOUT, BUFFER, LIFTER...).', cols: [
+        { name: 'id', type: 'uuid', flags: ['PK'] }, { name: 'code', type: 'varchar(50)', flags: ['UQ'] }, { name: 'name', type: 'varchar(255)' }, { name: 'image', type: 'varchar(100)' },
+      ]},
+      { id: 'zones', domain: 'warehouse', x: 295, y: 270, desc: 'Khu vực chức năng trên lưới: TOWER (tower_id != null) hoặc FLOOR (tower_id = null).', cols: [
+        { name: 'id', type: 'uuid', flags: ['PK'] }, { name: 'warehouse_id', type: 'uuid', flags: ['FK'] }, { name: 'tower_id', type: 'uuid?', flags: ['FK'] }, { name: 'zone_type_id', type: 'uuid', flags: ['FK'] }, { name: 'zone_scope', type: 'TOWER|FLOOR' }, { name: 'code', type: 'varchar(100)' }, { name: 'name', type: 'varchar(255)' },
+      ]},
+      { id: 'direction_groups', domain: 'warehouse', x: 295, y: 485, desc: 'Nhóm hướng di chuyển / neighbor_mask cho các ô dẫn hướng trên mặt sàn.', cols: [
+        { name: 'id', type: 'uuid', flags: ['PK'] }, { name: 'code', type: 'varchar(100)', flags: ['UQ'] }, { name: 'name', type: 'varchar(255)' }, { name: 'neighbor_mask', type: 'varchar(255)' },
+      ]},
+      { id: 'nodes', domain: 'warehouse', x: 560, y: 30, desc: 'Ô tọa độ (x, y) trên lưới kho. point_type: STORAGE, LIFTER, HANDOFF, ROUTE, WAIT.', cols: [
+        { name: 'id', type: 'uuid', flags: ['PK'] }, { name: 'warehouse_id', type: 'uuid', flags: ['FK'] }, { name: 'tower_id', type: 'uuid?', flags: ['FK'] }, { name: 'zone_id', type: 'uuid?', flags: ['FK'] }, { name: 'direction_group_id', type: 'uuid?', flags: ['FK'] }, { name: 'point_type', type: 'varchar(32)' }, { name: 'x / y', type: 'int / int' }, { name: 'side_code / level_number', type: 'varchar / int' },
+      ]},
+      { id: 'locations', domain: 'warehouse', x: 560, y: 275, desc: 'Vị trí lưu trữ thực tế (1–1 với nodes): STORAGE, BUFFER, HANDOFF, TEMPORARY.', cols: [
+        { name: 'id', type: 'uuid', flags: ['PK'] }, { name: 'warehouse_id', type: 'uuid', flags: ['FK'] }, { name: 'tower_id', type: 'uuid?', flags: ['FK'] }, { name: 'zone_id', type: 'uuid', flags: ['FK'] }, { name: 'node_id', type: 'uuid', flags: ['FK', 'UQ'] }, { name: 'code', type: 'varchar(100)' }, { name: 'location_type', type: 'varchar(32)' }, { name: 'level_number / side_code', type: 'int / varchar' }, { name: 'status / is_occupied', type: 'smallint / bool' },
+      ]},
+      { id: 'material_grades', domain: 'material', x: 855, y: 30, desc: 'Mác thép (SAPH440 PO, SS400, SPHC, SUS304, Q345B...).', cols: [
+        { name: 'id', type: 'uuid', flags: ['PK'] }, { name: 'code', type: 'varchar(80)', flags: ['UQ'] }, { name: 'name', type: 'varchar(255)' }, { name: 'is_deleted', type: 'boolean' },
+      ]},
+      { id: 'materials', domain: 'material', x: 855, y: 190, desc: 'Danh mục vật tư thép tấm theo khổ (width_mm × length_mm) và tần suất sử dụng.', cols: [
+        { name: 'id', type: 'uuid', flags: ['PK'] }, { name: 'code', type: 'varchar(255)', flags: ['UQ'] }, { name: 'name', type: 'varchar(255)' }, { name: 'material_grade_id', type: 'uuid', flags: ['FK'] }, { name: 'width_mm / length_mm', type: 'decimal(8,2)' }, { name: 'is_frequently_used', type: 'boolean' }, { name: 'storage_duration_days', type: 'int?' },
+      ]},
+      { id: 'material_specifications', domain: 'material', x: 855, y: 405, desc: 'Quy cách độ dày (thickness_mm), trọng lượng/tấm và định mức max_sheets_per_tray. Unique(material_id, thickness_mm).', cols: [
+        { name: 'id', type: 'uuid', flags: ['PK'] }, { name: 'material_id', type: 'uuid', flags: ['FK', 'UQ'] }, { name: 'thickness_mm', type: 'decimal(8,2)', flags: ['UQ'] }, { name: 'weight_per_sheet_kg', type: 'decimal(10,3)' }, { name: 'max_sheets_per_tray', type: 'int?' },
+      ]},
+      { id: 'tray_types', domain: 'tray', x: 1140, y: 30, desc: 'Loại khay (kích thước, tự trọng tare_weight_kg, tải trọng tối đa max_payload_kg).', cols: [
+        { name: 'id', type: 'uuid', flags: ['PK'] }, { name: 'code', type: 'varchar(50)', flags: ['UQ'] }, { name: 'name', type: 'varchar(255)' }, { name: 'width_mm / length_mm', type: 'decimal(8,2)' }, { name: 'tare_weight_kg', type: 'decimal(10,2)' }, { name: 'max_payload_kg', type: 'decimal(10,2)' },
+      ]},
+      { id: 'trays', domain: 'tray', x: 1140, y: 235, desc: 'Khay vật lý chứa duy nhất 1 quy cách thép tấm. Liên kết 1–1 với ô lưu trữ và cổng chờ handoff.', cols: [
+        { name: 'id', type: 'uuid', flags: ['PK'] }, { name: 'tray_code', type: 'varchar(255)', flags: ['UQ'] }, { name: 'tray_type_id', type: 'uuid', flags: ['FK'] }, { name: 'warehouse_id', type: 'uuid', flags: ['FK'] }, { name: 'location_id', type: 'uuid?', flags: ['FK', 'UQ'] }, { name: 'handoff_location_id', type: 'uuid?', flags: ['FK', 'UQ'] }, { name: 'material_specification_id', type: 'uuid', flags: ['FK'] }, { name: 'status', type: 'IDLE|IN_TRANSIT|LOCKED' }, { name: 'total_sheets', type: 'int' }, { name: 'current_weight_kg', type: 'decimal(10,2)' },
+      ]},
+      { id: 'sheet_remnants', domain: 'tray', x: 1415, y: 30, desc: 'Phôi thừa / tấm cắt dư nằm trên khay, gắn với nguồn job và file DXF.', cols: [
+        { name: 'id', type: 'uuid', flags: ['PK'] }, { name: 'tray_id', type: 'uuid', flags: ['FK'] }, { name: 'material_specification_id', type: 'uuid', flags: ['FK'] }, { name: 'source_job_id', type: 'uuid?', flags: ['FK'] }, { name: 'remnant_code', type: 'varchar(255)', flags: ['UQ'] }, { name: 'width_mm / length_mm', type: 'decimal(8,2)' }, { name: 'status', type: 'AVAILABLE|SCRAPPED' },
+      ]},
+      { id: 'tray_movements', domain: 'tray', x: 1415, y: 255, desc: 'Chi tiết từng chặng di chuyển vật lý của khay (đẩy sâu, kéo dồn, đảo qua buffer, nhập/xuất).', cols: [
+        { name: 'id', type: 'uuid', flags: ['PK'] }, { name: 'tray_id', type: 'uuid', flags: ['FK'] }, { name: 'job_id', type: 'uuid?', flags: ['FK'] }, { name: 'from_location_id', type: 'uuid?', flags: ['FK'] }, { name: 'to_location_id', type: 'uuid?', flags: ['FK'] }, { name: 'status', type: 'varchar(40)' }, { name: 'started_at / completed_at', type: 'timestamp' },
+      ]},
+      { id: 'tray_stock_transactions', domain: 'tray', x: 1415, y: 475, desc: 'Nhật ký biến động số tấm & khối lượng (INBOUND, OUTBOUND, CUT_CONSUME, ADJUST, TRANSFER), truy vết về Job và Phiếu.', cols: [
+        { name: 'id', type: 'uuid', flags: ['PK'] }, { name: 'tray_id', type: 'uuid', flags: ['FK'] }, { name: 'material_specification_id', type: 'uuid', flags: ['FK'] }, { name: 'job_id', type: 'uuid?', flags: ['FK'] }, { name: 'order_id / order_item_id', type: 'uuid?', flags: ['FK'] }, { name: 'txn_type', type: 'varchar(20)' }, { name: 'delta_sheets', type: 'int' }, { name: 'delta_weight_kg', type: 'decimal(10,2)' }, { name: 'heat_number / bundle_code', type: 'varchar(100)' }, { name: 'created_at', type: 'timestamp' },
+      ]},
+      { id: 'orders', domain: 'order', x: 1695, y: 30, desc: 'Phiếu nhập kho (INBOUND) & Phiếu xuất kho (OUTBOUND). Tách rõ trạng thái phê duyệt (approval_status) và tiến độ thực hiện (execution_status).', cols: [
+        { name: 'id', type: 'uuid', flags: ['PK'] }, { name: 'code', type: 'varchar(100)', flags: ['UQ'] }, { name: 'warehouse_id', type: 'uuid', flags: ['FK'] }, { name: 'order_type', type: 'INBOUND|OUTBOUND' }, { name: 'outbound_type', type: 'varchar(32)?' }, { name: 'approval_status', type: 'DRAFT|PENDING|APPROVED...' }, { name: 'execution_status', type: 'NOT_STARTED|COMPLETED...' }, { name: 'reference_code / partner_name', type: 'varchar' }, { name: 'planned_date / completed_at', type: 'timestamp?' }, { name: 'assigned_account_ids', type: 'jsonb?' },
+      ]},
+      { id: 'order_items', domain: 'order', x: 1695, y: 300, desc: 'Chi tiết dòng vật tư thép tấm nguyên tấm trên phiếu. Hỗ trợ theo dõi số tấm/khối lượng yêu cầu vs thực tế và chỉ định khay (tray_id).', cols: [
+        { name: 'id', type: 'uuid', flags: ['PK'] }, { name: 'order_id', type: 'uuid', flags: ['FK'] }, { name: 'line_no', type: 'int' }, { name: 'material_specification_id', type: 'uuid', flags: ['FK'] }, { name: 'tray_id', type: 'uuid?', flags: ['FK'] }, { name: 'requested_sheets / actual_sheets', type: 'int' }, { name: 'requested_weight_kg / actual', type: 'decimal(12,3)' }, { name: 'heat_number / bundle_code', type: 'varchar(100)?' }, { name: 'production_order_code', type: 'varchar(100)?' }, { name: 'manufacturing_date', type: 'timestamp?' },
+      ]},
+      { id: 'order_workflow_steps', domain: 'order', x: 1970, y: 30, desc: 'Các bước phê duyệt nhiều cấp gắn với từng phiếu. Unique(order_id, step_order).', cols: [
+        { name: 'id', type: 'uuid', flags: ['PK'] }, { name: 'order_id', type: 'uuid', flags: ['FK', 'UQ'] }, { name: 'step_order', type: 'int', flags: ['UQ'] }, { name: 'account_id', type: 'uuid', flags: ['FK'] }, { name: 'status', type: 'PENDING|APPROVED|REJECTED' }, { name: 'comment', type: 'text?' }, { name: 'acted_at', type: 'timestamp?' },
+      ]},
+      { id: 'workflow_step_settings', domain: 'order', x: 1970, y: 235, desc: 'Cấu hình luồng phê duyệt mặc định theo kho & loại phiếu (null = dùng chung toàn hệ thống).', cols: [
+        { name: 'id', type: 'uuid', flags: ['PK'] }, { name: 'warehouse_id', type: 'uuid?', flags: ['FK'] }, { name: 'order_type', type: 'INBOUND|OUTBOUND?' }, { name: 'step_order', type: 'int' }, { name: 'account_id', type: 'uuid', flags: ['FK'] }, { name: 'description', type: 'varchar(255)?' },
+      ]},
+      { id: 'order_attachments', domain: 'order', x: 1970, y: 420, desc: 'Danh sách chứng từ, biên bản đính kèm theo phiếu nhập/xuất.', cols: [
+        { name: 'id', type: 'uuid', flags: ['PK'] }, { name: 'order_id', type: 'uuid', flags: ['FK'] }, { name: 'file_name', type: 'varchar(255)' }, { name: 'file_path', type: 'text' }, { name: 'mime_type / file_size', type: 'varchar / int' }, { name: 'sort_order', type: 'int' },
+      ]},
+      { id: 'order_comments', domain: 'order', x: 1970, y: 605, desc: 'Lịch sử timeline, bình luận, gửi duyệt và lý do từ chối theo từng bước trên phiếu.', cols: [
+        { name: 'id', type: 'uuid', flags: ['PK'] }, { name: 'order_id', type: 'uuid', flags: ['FK'] }, { name: 'account_id', type: 'uuid', flags: ['FK'] }, { name: 'action_type', type: 'COMMENT|APPROVE|REJECT...' }, { name: 'step_order', type: 'int?' }, { name: 'content', type: 'text' },
+      ]},
+      { id: 'jobs', domain: 'ops', x: 855, y: 585, desc: 'Lệnh Nhập/Xuất/Chuyển. Liên kết với phiếu (order_id, order_item_id), hỗ trợ outbound_steps (JSONB) và nhóm xuất tuần tự.', cols: [
+        { name: 'id', type: 'uuid', flags: ['PK'] }, { name: 'code', type: 'varchar(255)', flags: ['UQ'] }, { name: 'job_type', type: 'INBOUND|OUTBOUND' }, { name: 'status', type: 'PENDING|RUNNING|COMPLETED...' }, { name: 'outbound_steps', type: 'jsonb?' }, { name: 'outbound_batch_id / position', type: 'text / int', flags: ['UQ'] }, { name: 'warehouse_id', type: 'uuid', flags: ['FK'] }, { name: 'order_id / order_item_id', type: 'uuid?', flags: ['FK'] }, { name: 'tray_id', type: 'uuid?', flags: ['FK'] }, { name: 'from_location_id / to_location_id', type: 'uuid?', flags: ['FK'] },
+      ]},
+      { id: 'notifications', domain: 'ops', x: 1140, y: 585, desc: 'Thông báo hệ thống realtime theo người dùng và kho.', cols: [
+        { name: 'id', type: 'uuid', flags: ['PK'] }, { name: 'user_id', type: 'varchar(255)' }, { name: 'warehouse_id', type: 'varchar(255)?' }, { name: 'title / content', type: 'varchar / text' }, { name: 'type / category', type: 'INFO|WARNING|ERROR' }, { name: 'ref_type / ref_id', type: 'varchar' }, { name: 'is_read', type: 'boolean' },
+      ]},
+      { id: 'accounts', domain: 'auth', x: 30, y: 650, desc: 'Tài khoản người dùng. Cờ is_all_warehouses cho phép xem toàn bộ kho.', cols: [
+        { name: 'id', type: 'uuid', flags: ['PK'] }, { name: 'code / username / email', type: 'varchar', flags: ['UQ'] }, { name: 'password', type: 'text' }, { name: 'is_active / must_change_password', type: 'boolean' }, { name: 'is_all_warehouses', type: 'boolean' },
+      ]},
+      { id: 'account_warehouses', domain: 'auth', x: 30, y: 845, desc: 'Phân quyền phạm vi kho (N–N) giữa accounts và warehouses.', cols: [
+        { name: 'id', type: 'uuid', flags: ['PK'] }, { name: 'account_id', type: 'uuid', flags: ['FK', 'UQ'] }, { name: 'warehouse_id', type: 'uuid', flags: ['FK', 'UQ'] },
+      ]},
+      { id: 'account_roles', domain: 'auth', x: 295, y: 650, desc: 'Liên kết N–N giữa accounts và roles.', cols: [
+        { name: 'id', type: 'uuid', flags: ['PK'] }, { name: 'account_id', type: 'uuid', flags: ['FK', 'UQ'] }, { name: 'role_id', type: 'uuid', flags: ['FK', 'UQ'] },
+      ]},
+      { id: 'roles', domain: 'auth', x: 295, y: 810, desc: 'Vai trò hệ thống (ADMIN, MANAGER, OPERATOR, USER).', cols: [
+        { name: 'id', type: 'uuid', flags: ['PK'] }, { name: 'code', type: 'varchar(50)', flags: ['UQ'] }, { name: 'name', type: 'varchar' },
+      ]},
+      { id: 'role_permissions', domain: 'auth', x: 560, y: 650, desc: 'Ma trận phân quyền N–N giữa roles và permissions.', cols: [
+        { name: 'id', type: 'uuid', flags: ['PK'] }, { name: 'role_id', type: 'uuid', flags: ['FK', 'UQ'] }, { name: 'permission_id', type: 'uuid', flags: ['FK', 'UQ'] },
+      ]},
+      { id: 'permissions', domain: 'auth', x: 560, y: 810, desc: 'Quyền chi tiết theo cặp (resource_id, action_id), VD: TRAY:READ, JOB:EXECUTE.', cols: [
+        { name: 'id', type: 'uuid', flags: ['PK'] }, { name: 'code', type: 'varchar', flags: ['UQ'] }, { name: 'resource_id', type: 'uuid', flags: ['FK', 'UQ'] }, { name: 'action_id', type: 'uuid', flags: ['FK', 'UQ'] },
+      ]},
+      { id: 'resources', domain: 'auth', x: 855, y: 865, desc: 'Tài nguyên hệ thống (WAREHOUSE, TRAY, MATERIAL, JOB, ACCOUNT...).', cols: [
+        { name: 'id', type: 'uuid', flags: ['PK'] }, { name: 'code', type: 'varchar', flags: ['UQ'] }, { name: 'name', type: 'varchar' },
+      ]},
+      { id: 'actions', domain: 'auth', x: 1140, y: 865, desc: 'Hành động quyền hạn (VIEW, READ, CREATE, UPDATE, DELETE, EXECUTE).', cols: [
+        { name: 'id', type: 'uuid', flags: ['PK'] }, { name: 'code', type: 'varchar', flags: ['UQ'] }, { name: 'name', type: 'varchar' },
+      ]},
+      { id: 'menu_permissions', domain: 'auth', x: 560, y: 985, desc: 'Gắn quyền cần thiết để hiển thị từng mục menu trên sidebar.', cols: [
+        { name: 'id', type: 'uuid', flags: ['PK'] }, { name: 'menu_id', type: 'uuid', flags: ['FK', 'UQ'] }, { name: 'permission_id', type: 'uuid', flags: ['FK', 'UQ'] },
+      ]},
+      { id: 'menus', domain: 'auth', x: 295, y: 985, desc: 'Cây menu phân cấp (tự tham chiếu parent_id) cho giao diện sidebar.', cols: [
+        { name: 'id', type: 'uuid', flags: ['PK'] }, { name: 'code', type: 'varchar', flags: ['UQ'] }, { name: 'parent_id', type: 'uuid?', flags: ['FK'] }, { name: 'name / path', type: 'varchar' }, { name: 'level / order_number', type: 'int' },
+      ]},
+      { id: 'revoked_tokens', domain: 'auth', x: 30, y: 985, desc: 'Danh sách JWT token đã thu hồi (logout / đổi mật khẩu) kèm hạn hết hiệu lực.', cols: [
+        { name: 'hash', type: 'text', flags: ['PK'] }, { name: 'expiresAt', type: 'timestamptz' },
+      ]},
+    ];
+
+    const RELATIONS = [
+      { from: 'warehouse_elevations', to: 'warehouses', label: '1:1' },
+      { from: 'towers', to: 'warehouses', label: 'N:1' },
+      { from: 'zones', to: 'warehouses', label: 'N:1' },
+      { from: 'zones', to: 'towers', label: 'N:1?' },
+      { from: 'zones', to: 'zone_types', label: 'N:1' },
+      { from: 'nodes', to: 'warehouses', label: 'N:1' },
+      { from: 'nodes', to: 'towers', label: 'N:1?' },
+      { from: 'nodes', to: 'zones', label: 'N:1?' },
+      { from: 'nodes', to: 'direction_groups', label: 'N:1?' },
+      { from: 'locations', to: 'warehouses', label: 'N:1' },
+      { from: 'locations', to: 'towers', label: 'N:1?' },
+      { from: 'locations', to: 'zones', label: 'N:1' },
+      { from: 'locations', to: 'nodes', label: '1:1' },
+      { from: 'materials', to: 'material_grades', label: 'N:1' },
+      { from: 'material_specifications', to: 'materials', label: 'N:1' },
+      { from: 'trays', to: 'tray_types', label: 'N:1' },
+      { from: 'trays', to: 'warehouses', label: 'N:1' },
+      { from: 'trays', to: 'locations', label: '1:1 (storage/handoff)' },
+      { from: 'trays', to: 'material_specifications', label: 'N:1' },
+      { from: 'sheet_remnants', to: 'trays', label: 'N:1' },
+      { from: 'sheet_remnants', to: 'material_specifications', label: 'N:1' },
+      { from: 'sheet_remnants', to: 'jobs', label: 'N:1?' },
+      { from: 'tray_movements', to: 'trays', label: 'N:1' },
+      { from: 'tray_movements', to: 'jobs', label: 'N:1?' },
+      { from: 'tray_movements', to: 'locations', label: 'N:1 (from/to)' },
+      { from: 'tray_stock_transactions', to: 'trays', label: 'N:1' },
+      { from: 'tray_stock_transactions', to: 'material_specifications', label: 'N:1' },
+      { from: 'tray_stock_transactions', to: 'jobs', label: 'N:1?' },
+      { from: 'tray_stock_transactions', to: 'orders', label: 'N:1?' },
+      { from: 'tray_stock_transactions', to: 'order_items', label: 'N:1?' },
+      { from: 'orders', to: 'warehouses', label: 'N:1' },
+      { from: 'order_items', to: 'orders', label: 'N:1' },
+      { from: 'order_items', to: 'material_specifications', label: 'N:1' },
+      { from: 'order_items', to: 'trays', label: 'N:1?' },
+      { from: 'order_workflow_steps', to: 'orders', label: 'N:1' },
+      { from: 'order_workflow_steps', to: 'accounts', label: 'N:1' },
+      { from: 'workflow_step_settings', to: 'warehouses', label: 'N:1?' },
+      { from: 'workflow_step_settings', to: 'accounts', label: 'N:1' },
+      { from: 'order_attachments', to: 'orders', label: 'N:1' },
+      { from: 'order_comments', to: 'orders', label: 'N:1' },
+      { from: 'order_comments', to: 'accounts', label: 'N:1' },
+      { from: 'jobs', to: 'warehouses', label: 'N:1' },
+      { from: 'jobs', to: 'orders', label: 'N:1?' },
+      { from: 'jobs', to: 'order_items', label: 'N:1?' },
+      { from: 'jobs', to: 'trays', label: 'N:1?' },
+      { from: 'jobs', to: 'locations', label: 'N:1 (from/to)' },
+      { from: 'account_warehouses', to: 'accounts', label: 'N:1' },
+      { from: 'account_warehouses', to: 'warehouses', label: 'N:1' },
+      { from: 'account_roles', to: 'accounts', label: 'N:1' },
+      { from: 'account_roles', to: 'roles', label: 'N:1' },
+      { from: 'role_permissions', to: 'roles', label: 'N:1' },
+      { from: 'role_permissions', to: 'permissions', label: 'N:1' },
+      { from: 'permissions', to: 'resources', label: 'N:1' },
+      { from: 'permissions', to: 'actions', label: 'N:1' },
+      { from: 'menu_permissions', to: 'menus', label: 'N:1' },
+      { from: 'menu_permissions', to: 'permissions', label: 'N:1' },
+      { from: 'menus', to: 'menus', label: 'self' },
+    ];
+
+    document.getElementById('stat-tables').textContent = String(TABLES.length);
+    document.getElementById('stat-rels').textContent = String(RELATIONS.length);
+
+    let activeDomain = 'all';
+    let selectedTableId = null;
+    let searchQuery = '';
+    let zoom = 1.0;
+    let lastSvgSize = { w: 1700, h: 1180 };
+    const STORAGE_KEY = 'thaco_wms_erd_positions_v1';
+    const customPositions = new Map();
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+      for (const [id, pos] of Object.entries(saved)) {
+        if (pos && typeof pos.x === 'number' && typeof pos.y === 'number') {
+          customPositions.set(id, pos);
+        }
+      }
+    } catch {}
+
+    function saveCustomPositions() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(customPositions)));
+      } catch {}
+    }
+
+    let dragState = null;
+
+    const CARD_W = 240;
+    const HEADER_H = 30;
+    const ROW_H = 20;
+    const PAD_BOTTOM = 8;
+
+    const tableHeight = (t) => HEADER_H + t.cols.length * ROW_H + PAD_BOTTOM;
+    const tableById = new Map(TABLES.map((t) => [t.id, t]));
+
+    function getCssVar(name) {
+      return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || '#64748b';
+    }
+
+    function renderTabs() {
+      const container = document.getElementById('domain-tabs');
+      container.innerHTML = '';
+      for (const [key, meta] of Object.entries(DOMAINS)) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `tab-btn ${key === activeDomain ? 'active' : ''}`;
+        btn.textContent = meta.label;
+        btn.onclick = () => { activeDomain = key; renderAll(); };
+        container.appendChild(btn);
+      }
+    }
+
+    function getVisibleTables() {
+      const q = searchQuery.trim().toLowerCase();
+      return TABLES.filter((t) => {
+        if (activeDomain !== 'all' && t.domain !== activeDomain) return false;
+        if (!q) return true;
+        return t.id.toLowerCase().includes(q) || t.desc.toLowerCase().includes(q) || t.cols.some((c) => c.name.toLowerCase().includes(q));
+      });
+    }
+
+    function computeLayout(visibleTables) {
+      if (activeDomain === 'all' && !searchQuery.trim()) {
+        return new Map(visibleTables.map((t) => {
+          const pos = customPositions.get(t.id) || { x: t.x, y: t.y };
+          return [t.id, { x: pos.x, y: pos.y, w: CARD_W, h: tableHeight(t) }];
+        }));
+      }
+      const cols = Math.min(4, Math.max(1, visibleTables.length));
+      const colY = new Array(cols).fill(24);
+      const map = new Map();
+      visibleTables.forEach((t, idx) => {
+        const col = idx % cols;
+        const h = tableHeight(t);
+        const pos = customPositions.get(t.id);
+        map.set(t.id, { x: pos ? pos.x : 24 + col * (CARD_W + 36), y: pos ? pos.y : colY[col], w: CARD_W, h });
+        colY[col] += h + 28;
+      });
+      return map;
+    }
+
+    function renderSVG() {
+      const svg = document.getElementById('erd-svg');
+      const visible = getVisibleTables();
+      const visibleSet = new Set(visible.map((t) => t.id));
+      const boxes = computeLayout(visible);
+
+      let maxX = 800, maxY = 500;
+      for (const b of boxes.values()) {
+        maxX = Math.max(maxX, b.x + b.w + 40);
+        maxY = Math.max(maxY, b.y + b.h + 40);
+      }
+
+      lastSvgSize = { w: maxX, h: maxY };
+      svg.setAttribute('viewBox', `0 0 ${maxX} ${maxY}`);
+      svg.setAttribute('width', String(Math.round(maxX * zoom)));
+      svg.setAttribute('height', String(Math.round(maxY * zoom)));
+
+      const relatedIds = new Set();
+      if (selectedTableId && visibleSet.has(selectedTableId)) {
+        relatedIds.add(selectedTableId);
+        for (const r of RELATIONS) {
+          if (r.from === selectedTableId) relatedIds.add(r.to);
+          if (r.to === selectedTableId) relatedIds.add(r.from);
+        }
+      }
+
+      const cardBg = getCssVar('--card');
+      const borderCol = getCssVar('--border');
+      const fgCol = getCssVar('--foreground');
+      const mutedCol = getCssVar('--muted-foreground');
+      const primaryCol = getCssVar('--primary');
+
+      let html = `<defs>
+        <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="${mutedCol}" />
+        </marker>
+        <marker id="arrow-hi" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="${primaryCol}" />
+        </marker>
+      </defs>`;
+
+      for (const r of RELATIONS) {
+        if (!visibleSet.has(r.from) || !visibleSet.has(r.to)) continue;
+        const a = boxes.get(r.from);
+        const b = boxes.get(r.to);
+        const isHi = selectedTableId && (r.from === selectedTableId || r.to === selectedTableId);
+        const isDim = selectedTableId && visibleSet.has(selectedTableId) && !isHi;
+
+        let d;
+        if (r.from === r.to) {
+          const sx = a.x + a.w, sy = a.y + 22;
+          d = `M ${sx} ${sy} C ${sx + 38} ${sy - 20}, ${sx + 38} ${sy + 44}, ${sx} ${sy + 28}`;
+        } else {
+          const fromRight = (a.x + a.w / 2) <= (b.x + b.w / 2);
+          const x1 = fromRight ? a.x + a.w : a.x;
+          const y1 = a.y + Math.min(a.h / 2, 46);
+          const x2 = fromRight ? b.x : b.x + b.w;
+          const y2 = b.y + Math.min(b.h / 2, 46);
+          const dx = Math.max(36, Math.abs(x2 - x1) * 0.45);
+          d = `M ${x1} ${y1} C ${fromRight ? x1 + dx : x1 - dx} ${y1}, ${fromRight ? x2 - dx : x2 + dx} ${y2}, ${x2} ${y2}`;
+        }
+
+        html += `<path d="${d}" class="erd-edge ${isHi ? 'highlighted' : isDim ? 'dimmed' : ''}"
+          stroke="${isHi ? primaryCol : mutedCol}"
+          stroke-width="${isHi ? 2.2 : 1.2}"
+          stroke-opacity="${isHi ? 0.95 : 0.4}"
+          marker-end="url(#${isHi ? 'arrow-hi' : 'arrow'})" />`;
+      }
+
+      for (const t of visible) {
+        const box = boxes.get(t.id);
+        const domColor = getCssVar(DOMAINS[t.domain].colorVar);
+        const isSelected = t.id === selectedTableId;
+        const isDim = selectedTableId && visibleSet.has(selectedTableId) && !relatedIds.has(t.id);
+
+        html += `<g class="erd-node ${isDim ? 'dimmed' : ''} ${dragState?.id === t.id ? 'is-dragging' : ''}" data-table="${t.id}">`;
+        html += `<rect x="${box.x}" y="${box.y}" width="${box.w}" height="${box.h}" rx="8"
+          fill="${cardBg}" stroke="${isSelected ? primaryCol : borderCol}" stroke-width="${isSelected ? 2.2 : 1.2}" />`;
+        html += `<path d="M ${box.x} ${box.y + 8} Q ${box.x} ${box.y} ${box.x + 8} ${box.y} L ${box.x + box.w - 8} ${box.y} Q ${box.x + box.w} ${box.y} ${box.x + box.w} ${box.y + 8} L ${box.x + box.w} ${box.y + HEADER_H} L ${box.x} ${box.y + HEADER_H} Z"
+          fill="${domColor}" fill-opacity="0.14" />`;
+        html += `<line x1="${box.x}" y1="${box.y + HEADER_H}" x2="${box.x + box.w}" y2="${box.y + HEADER_H}" stroke="${domColor}" stroke-opacity="0.45" stroke-width="1" />`;
+        html += `<circle cx="${box.x + 12}" cy="${box.y + HEADER_H / 2}" r="4" fill="${domColor}" />`;
+        html += `<text x="${box.x + 22}" y="${box.y + 19}" font-size="12" font-weight="700" font-family="Geist Mono, monospace" fill="${fgCol}">${t.id}</text>`;
+
+        t.cols.forEach((col, i) => {
+          const ry = box.y + HEADER_H + 15 + i * ROW_H;
+          const badge = col.flags?.length ? col.flags.join('/') : '';
+          const colLabel = col.name.length > 21 ? col.name.slice(0, 20) + '…' : col.name;
+          html += `<text x="${box.x + 10}" y="${ry}" font-size="11.5" font-family="Geist Mono, monospace" fill="${badge.includes('PK') ? domColor : fgCol}" font-weight="${badge.includes('PK') ? '600' : '400'}">${colLabel}</text>`;
+          if (badge) {
+            html += `<text x="${box.x + box.w - 10}" y="${ry}" text-anchor="end" font-size="11" font-family="Geist Mono, monospace" fill="${mutedCol}">${badge}</text>`;
+          }
+        });
+        html += `</g>`;
+      }
+
+      svg.innerHTML = html;
+
+      svg.querySelectorAll('.erd-node').forEach((el) => {
+        el.addEventListener('mousedown', (e) => {
+          if (e.button !== 0) return;
+          e.stopPropagation();
+          const id = el.getAttribute('data-table');
+          const box = boxes.get(id);
+          if (!box) return;
+          dragState = {
+            id,
+            startClientX: e.clientX,
+            startClientY: e.clientY,
+            origX: box.x,
+            origY: box.y,
+            moved: false,
+          };
+        });
+      });
+    }
+
+    function renderInspector() {
+      const titleEl = document.getElementById('insp-title');
+      const descEl = document.getElementById('insp-desc');
+      const bodyEl = document.getElementById('insp-body');
+      const t = selectedTableId ? tableById.get(selectedTableId) : null;
+
+      if (!t) {
+        titleEl.textContent = 'Chọn một bảng trên sơ đồ';
+        descEl.textContent = 'Nhấn vào bảng bất kỳ để xem đầy đủ các cột, khóa ngoại và quan hệ.';
+        bodyEl.innerHTML = '';
+        return;
+      }
+
+      const dom = DOMAINS[t.domain];
+      titleEl.innerHTML = `<span style="font-family: var(--font-mono)">${t.id}</span> <span style="padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: color-mix(in srgb, var(${dom.colorVar}) 14%, transparent); color: var(${dom.colorVar})">${dom.label.split(' (')[0]}</span>`;
+      descEl.textContent = t.desc;
+
+      const outgoing = RELATIONS.filter((r) => r.from === t.id);
+      const incoming = RELATIONS.filter((r) => r.to === t.id && r.from !== t.id);
+
+      const colsHtml = t.cols.map((c) => {
+        const flags = (c.flags || []).map((f) => `<span class="flag ${f === 'PK' ? 'pk' : ''}">${f}</span>`).join(' ');
+        return `<div class="col-row"><div><div class="col-name">${c.name}</div><div class="col-type">${c.type}</div></div><div style="display:flex;gap:4px">${flags}</div></div>`;
+      }).join('');
+
+      const relChip = (target, arrow, label) =>
+        `<button type="button" data-jump="${target}" class="rel-chip"><span>${arrow}</span><span>${target}</span><span style="color:var(--muted-foreground)">(${label})</span></button>`;
+
+      bodyEl.innerHTML = `
+        <div>
+          <div class="insp-section-title">Cột chính (${t.cols.length})</div>
+          <div class="col-list">${colsHtml}</div>
+        </div>
+        ${outgoing.length ? `<div><div class="insp-section-title">Tham chiếu tới (FK đi · ${outgoing.length})</div><div class="rel-chips">${outgoing.map((r) => relChip(r.to, '→', r.label)).join('')}</div></div>` : ''}
+        ${incoming.length ? `<div><div class="insp-section-title">Được tham chiếu bởi (FK đến · ${incoming.length})</div><div class="rel-chips">${incoming.map((r) => relChip(r.from, '←', r.label)).join('')}</div></div>` : ''}
+      `;
+
+      bodyEl.querySelectorAll('[data-jump]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const target = btn.getAttribute('data-jump');
+          selectedTableId = target;
+          const targetObj = tableById.get(target);
+          if (activeDomain !== 'all' && targetObj && targetObj.domain !== activeDomain) {
+            activeDomain = 'all';
+            renderTabs();
+          }
+          renderSVG();
+          renderInspector();
+        });
+      });
+    }
+
+    function renderAll() {
+      renderTabs();
+      renderSVG();
+      renderInspector();
+      document.getElementById('zoom-label').textContent = `${Math.round(zoom * 100)}%`;
+    }
+
+    function fitToViewport() {
+      const vp = document.getElementById('svg-viewport');
+      if (!vp || !lastSvgSize.w || !lastSvgSize.h) return;
+      const scaleX = (vp.clientWidth - 36) / lastSvgSize.w;
+      const scaleY = (vp.clientHeight - 36) / lastSvgSize.h;
+      zoom = Math.max(0.4, Math.min(1.6, +(Math.min(scaleX, scaleY)).toFixed(2)));
+      renderAll();
+    }
+
+    document.getElementById('search-input').addEventListener('input', (e) => { searchQuery = e.target.value; renderSVG(); });
+    document.getElementById('reset-btn').addEventListener('click', () => {
+      activeDomain = 'all'; selectedTableId = null; searchQuery = ''; zoom = 1.0;
+      customPositions.clear();
+      try { localStorage.removeItem(STORAGE_KEY); } catch {}
+      document.getElementById('search-input').value = '';
+      renderAll();
+    });
+    document.getElementById('zoom-in').addEventListener('click', () => { zoom = Math.min(2.0, +(zoom + 0.1).toFixed(2)); renderAll(); });
+    document.getElementById('zoom-out').addEventListener('click', () => { zoom = Math.max(0.35, +(zoom - 0.1).toFixed(2)); renderAll(); });
+    document.getElementById('zoom-fit').addEventListener('click', fitToViewport);
+
+    const workspaceEl = document.getElementById('workspace');
+    const toggleInspBtn = document.getElementById('toggle-inspector');
+    toggleInspBtn.addEventListener('click', () => {
+      const hidden = workspaceEl.classList.toggle('inspector-hidden');
+      toggleInspBtn.textContent = hidden ? 'Hiện chi tiết' : 'Ẩn chi tiết';
+    });
+
+    const canvasCardEl = document.getElementById('canvas-card');
+    const toggleFsBtn = document.getElementById('toggle-fullscreen');
+    const setFullscreen = (on) => {
+      canvasCardEl.classList.toggle('is-fullscreen', on);
+      toggleFsBtn.textContent = on ? '✕ Thoát toàn màn hình' : '⛶ Toàn màn hình';
+      document.body.style.overflow = on ? 'hidden' : '';
+    };
+    toggleFsBtn.addEventListener('click', () => setFullscreen(!canvasCardEl.classList.contains('is-fullscreen')));
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && canvasCardEl.classList.contains('is-fullscreen')) setFullscreen(false);
+    });
+
+    // Kéo chuột để cuộn (pan) và Ctrl + cuộn chuột để zoom
+    const vpEl = document.getElementById('svg-viewport');
+    let panning = false, startX = 0, startY = 0, scrollL = 0, scrollT = 0;
+    vpEl.addEventListener('mousedown', (e) => {
+      if (e.target.closest('.erd-node')) return;
+      panning = true;
+      vpEl.classList.add('is-panning');
+      startX = e.clientX; startY = e.clientY;
+      scrollL = vpEl.scrollLeft; scrollT = vpEl.scrollTop;
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (dragState) {
+        const dx = (e.clientX - dragState.startClientX) / zoom;
+        const dy = (e.clientY - dragState.startClientY) / zoom;
+        if (!dragState.moved && Math.hypot(dx, dy) > 3) {
+          dragState.moved = true;
+        }
+        if (dragState.moved) {
+          customPositions.set(dragState.id, {
+            x: Math.max(10, Math.round(dragState.origX + dx)),
+            y: Math.max(10, Math.round(dragState.origY + dy)),
+          });
+          renderSVG();
+        }
+        return;
+      }
+      if (!panning) return;
+      vpEl.scrollLeft = scrollL - (e.clientX - startX);
+      vpEl.scrollTop = scrollT - (e.clientY - startY);
+    });
+    window.addEventListener('mouseup', () => {
+      if (dragState) {
+        const finished = dragState;
+        dragState = null;
+        if (finished.moved) {
+          saveCustomPositions();
+          renderSVG();
+        } else {
+          selectedTableId = selectedTableId === finished.id ? null : finished.id;
+          renderSVG();
+          renderInspector();
+        }
+      }
+      panning = false;
+      vpEl.classList.remove('is-panning');
+    });
+    vpEl.addEventListener('wheel', (e) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      zoom = Math.max(0.35, Math.min(2.0, +(zoom + (e.deltaY < 0 ? 0.1 : -0.1)).toFixed(2)));
+      renderAll();
+    }, { passive: false });
+
+    renderAll();
+  </script>
+</body>
+</html>

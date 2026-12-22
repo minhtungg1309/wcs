@@ -1,0 +1,19 @@
+gateway_id: "sim-seer"
+mode: "SIM"
+listen: "127.0.0.1:9095"
+database_dsn: "postgres://wcs:wcs_dev_password@localhost:5435/device_gateway?sslmode=disable"
+database_dsn_env: "GATEWAY_DATABASE_DSN"
+redis_address: "127.0.0.1:6380"
+redis_username: "gateway_state_writer"
+redis_password_env: "GATEWAY_REDIS_PASSWORD"
+telemetry_interval_ms: 300
+allow_virtual_devices: false
+legacy_journal: "./data/sim-journal"
+devices:
+  - driver: "seer"
+    sn: "AMR-01"
+    host: "127.0.0.1"
+    status_port: "19204"
+    navigation_port: "19206"
+    pick_operation: "JackLoad"
+    place_operation: "JackUnload"

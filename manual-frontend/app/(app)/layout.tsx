@@ -16,6 +16,22 @@ const WCS_MENU_DATA = [
                 path: "/warehouse",
                 order_number: 1,
             },
+            {
+                id: "wcs-devices",
+                name: "Quản lý thiết bị & Gateway",
+                code: "WCS_DEVICES",
+                icon: "FaRobot",
+                path: "/devices",
+                order_number: 2,
+            },
+            {
+                id: "wcs-workflows",
+                name: "Kịch bản Workflow",
+                code: "WCS_WORKFLOWS",
+                icon: "FaProjectDiagram",
+                path: "/workflows",
+                order_number: 3,
+            },
         ],
     },
 ];

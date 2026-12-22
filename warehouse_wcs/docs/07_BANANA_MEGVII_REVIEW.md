@@ -22,7 +22,7 @@ Các đường dẫn dưới đây tính từ D:/Projects/warehouse. Backend qu�
 ## Việc cần kiểm chứng trong code mới
 
 1. **Hai phản hồi hoàn thành đến đồng thời.** [HandleDeviceEvent](../internal/execution/engine.go#L593) đọc trạng thái trước transaction. [MarkCommandResult](../db/query/execution.sql#L174) cập nhật theo ID. Hai handler có thể cùng vượt qua bước kiểm tra. Cần test đồng thời trên PostgreSQL và kiểm tra cả số sự kiện outbox. Đề xuất chuyển trạng thái có điều kiện trong transaction. Chỉ handler chuyển trạng thái thành công mới được cập nhật movement và ghi outbox. Nếu kết quả mâu thuẫn, lưu bằng chứng và chuyển đối soát.
-2. **Restart không làm mất trạng thái thiết bị giả lập.** [VirtualTowerAdapter](../internal/gateway/simulator/virtual_tower.go#L48) lưu trạng thái trong RAM. Bước đầu giữ cùng simulator khi tạo lại engine và kiểm tra không đăng ký callback trùng. Sau đó chạy simulator ở tiến trình riêng để thử dừng hẳn WCS khi thiết bị đang làm việc.
+2. **Restart không làm mất trạng thái thiết bị giả lập.** [VirtualTowerAdapter](../../device_simulator/virtual/driver.go) lưu trạng thái trong RAM. Bước đầu giữ cùng simulator khi tạo lại engine và kiểm tra không đăng ký callback trùng. Sau đó chạy simulator ở tiến trình riêng để thử dừng hẳn WCS khi thiết bị đang làm việc.
 3. **Giữ tài nguyên khi chưa đủ bằng chứng.** [DeleteExpiredResourceLeases](../db/query/execution.sql#L194) chỉ dọn lease hết hạn khi step và job đã hoàn tất. Giữ điều kiện này khi tối ưu. Kiểm tra thêm đường nhả chủ động và việc xử lý thiết bị không phản hồi lúc startup.
 
 ## Các ca nghiệm thu đề xuất

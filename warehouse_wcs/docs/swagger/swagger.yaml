@@ -38,6 +38,20 @@ definitions:
     - CoordLinear1D
     - CoordGridMM
     - CoordContinuousMM
+  domain.DeviceClass:
+    enum:
+    - CARRIER
+    - LIFTER
+    - CONVEYOR
+    - STATION_IO
+    - SUB_GATEWAY
+    type: string
+    x-enum-varnames:
+    - DeviceClassCarrier
+    - DeviceClassLifter
+    - DeviceClassConveyor
+    - DeviceClassStationIO
+    - DeviceClassSubGateway
   domain.DispatchOwner:
     enum:
     - WCS
@@ -76,6 +90,103 @@ definitions:
     - SiteModeSimulation
     - SiteModeAuto
     - SiteModeMaintenance
+  execution.CreateExecutionInput:
+    properties:
+      environment:
+        type: string
+      execution_attempt:
+        type: integer
+      execution_id:
+        type: string
+      external_payload:
+        type: object
+      from_location_id:
+        type: string
+      job_id:
+        type: string
+      load_attributes:
+        type: object
+      load_unit_code:
+        type: string
+      load_unit_type:
+        type: string
+      map_version_id:
+        type: string
+      movements:
+        items:
+          $ref: '#/definitions/execution.MovementPlanInput'
+        type: array
+      operation_type:
+        type: string
+      planning_mode:
+        type: string
+      priority:
+        type: integer
+      step_delay_ms:
+        type: integer
+      to_location_id:
+        type: string
+    required:
+    - load_unit_code
+    type: object
+  execution.MovementPlanInput:
+    properties:
+      from_location_id:
+        type: string
+      load_unit_code:
+        type: string
+      movement_id:
+        type: string
+      to_location_id:
+        type: string
+      type:
+        type: string
+    required:
+    - from_location_id
+    - to_location_id
+    type: object
+  device.UpsertDeviceInput:
+    properties:
+      area_id:
+        type: string
+      capabilities:
+        items:
+          type: string
+        type: array
+      config:
+        type: object
+      connect_type:
+        type: string
+      control_mode:
+        type: string
+      device_class:
+        $ref: '#/definitions/domain.DeviceClass'
+      driver:
+        type: string
+      endpoint:
+        type: string
+      is_enabled:
+        type: boolean
+      max_weight_kg:
+        type: number
+      mode:
+        type: string
+      model:
+        type: string
+      name:
+        type: string
+      sn:
+        type: string
+      transport:
+        type: string
+      vendor:
+        type: string
+    required:
+    - area_id
+    - device_class
+    - name
+    - sn
+    type: object
   mapspace.LayoutBindingInput:
     properties:
       access_node_code:
@@ -289,6 +400,64 @@ info:
   title: Warehouse WCS API
   version: "1.0"
 paths:
+  /executions/{execution_id}:
+    get:
+      parameters:
+      - description: Execution UUID or external_execution_id
+        in: path
+        name: execution_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Envelope'
+      summary: Get execution job details, movements, and outbox events
+      tags:
+      - Execution
+  /executions/{execution_id}/cancel:
+    post:
+      parameters:
+      - description: Execution UUID or external_execution_id
+        in: path
+        name: execution_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Envelope'
+      summary: Request cancellation of a running execution job
+      tags:
+      - Execution
+  /executions/{execution_id}/events:
+    get:
+      parameters:
+      - description: Execution UUID or external_execution_id
+        in: path
+        name: execution_id
+        required: true
+        type: string
+      - description: Return events with sequence > after_sequence
+        in: query
+        name: after_sequence
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Envelope'
+      summary: Poll outbox events for an execution after a sequence number
+      tags:
+      - Execution
   /healthz:
     get:
       description: Check WCS server liveness
@@ -538,6 +707,120 @@ paths:
       summary: Delete operational area
       tags:
       - Map · Areas
+  /sites/{site_id}/devices:
+    get:
+      parameters:
+      - description: Site UUID
+        in: path
+        name: site_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Envelope'
+      summary: List devices & live runtime of a site
+      tags:
+      - Devices
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Site UUID
+        in: path
+        name: site_id
+        required: true
+        type: string
+      - description: Device payload
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/device.UpsertDeviceInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Envelope'
+      summary: Create or update a device (auto-initializes runtime)
+      tags:
+      - Devices
+  /sites/{site_id}/devices/{device_id}:
+    delete:
+      parameters:
+      - description: Site UUID
+        in: path
+        name: site_id
+        required: true
+        type: string
+      - description: Device UUID
+        in: path
+        name: device_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Envelope'
+      summary: Delete a device
+      tags:
+      - Devices
+  /sites/{site_id}/executions:
+    get:
+      parameters:
+      - description: Site UUID
+        in: path
+        name: site_id
+        required: true
+        type: string
+      - description: Max results (default 50)
+        in: query
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Envelope'
+      summary: List recent execution jobs of a site
+      tags:
+      - Execution
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Site UUID
+        in: path
+        name: site_id
+        required: true
+        type: string
+      - description: Execution request
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/execution.CreateExecutionInput'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/response.Envelope'
+      summary: Create execution job (GOAL_BASED or EXPLICIT_PLAN; auto-runs in SIMULATION
+        mode)
+      tags:
+      - Execution
   /sites/{site_id}/locations/export:
     get:
       parameters:
@@ -622,6 +905,24 @@ paths:
       summary: Publish map version (atomically retires previous published version)
       tags:
       - Map · Versions
+  /sites/{site_id}/runtime:
+    get:
+      parameters:
+      - description: Site UUID
+        in: path
+        name: site_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/response.Envelope'
+      summary: Get live runtime snapshot (devices, load units, recent jobs) for monitoring
+      tags:
+      - Runtime
   /sub-maps/{sub_map_id}:
     delete:
       parameters:

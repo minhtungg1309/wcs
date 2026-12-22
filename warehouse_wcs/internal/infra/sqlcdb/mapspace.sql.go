@@ -759,6 +759,118 @@ const listTrafficZonesByVersion = `-- name: ListTrafficZonesByVersion :many
 SELECT id, map_version_id, sub_map_id, code, zone_type, max_devices, node_codes, geometry, is_locked FROM wcs.traffic_zones WHERE map_version_id = $1 ORDER BY code ASC
 `
 
+const deleteNodeByID = `-- name: DeleteNodeByID :exec
+DELETE FROM wcs.nodes WHERE id = $1
+`
+
+func (q *Queries) DeleteNodeByID(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteNodeByID, id)
+	return err
+}
+
+const deleteStationByID = `-- name: DeleteStationByID :exec
+DELETE FROM wcs.stations WHERE id = $1
+`
+
+func (q *Queries) DeleteStationByID(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteStationByID, id)
+	return err
+}
+
+const deleteLocationBindingByID = `-- name: DeleteLocationBindingByID :exec
+DELETE FROM wcs.location_bindings WHERE id = $1
+`
+
+func (q *Queries) DeleteLocationBindingByID(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteLocationBindingByID, id)
+	return err
+}
+
+const upsertTrafficZone = `-- name: UpsertTrafficZone :one
+INSERT INTO wcs.traffic_zones (
+    id, map_version_id, sub_map_id, code, zone_type,
+    max_devices, node_codes, geometry, is_locked
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+ON CONFLICT (map_version_id, code) DO UPDATE
+SET sub_map_id  = EXCLUDED.sub_map_id,
+    zone_type   = EXCLUDED.zone_type,
+    max_devices = EXCLUDED.max_devices,
+    node_codes  = EXCLUDED.node_codes,
+    geometry    = EXCLUDED.geometry,
+    is_locked   = EXCLUDED.is_locked
+RETURNING id, map_version_id, sub_map_id, code, zone_type, max_devices, node_codes, geometry, is_locked
+`
+
+type UpsertTrafficZoneParams struct {
+	ID           uuid.UUID     `json:"id"`
+	MapVersionID uuid.UUID     `json:"map_version_id"`
+	SubMapID     uuid.NullUUID `json:"sub_map_id"`
+	Code         string        `json:"code"`
+	ZoneType     string        `json:"zone_type"`
+	MaxDevices   int32         `json:"max_devices"`
+	NodeCodes    []string      `json:"node_codes"`
+	Geometry     []byte        `json:"geometry"`
+	IsLocked     bool          `json:"is_locked"`
+}
+
+func (q *Queries) UpsertTrafficZone(ctx context.Context, arg UpsertTrafficZoneParams) (WcsTrafficZone, error) {
+	row := q.db.QueryRow(ctx, upsertTrafficZone,
+		arg.ID,
+		arg.MapVersionID,
+		arg.SubMapID,
+		arg.Code,
+		arg.ZoneType,
+		arg.MaxDevices,
+		arg.NodeCodes,
+		arg.Geometry,
+		arg.IsLocked,
+	)
+	var i WcsTrafficZone
+	err := row.Scan(
+		&i.ID,
+		&i.MapVersionID,
+		&i.SubMapID,
+		&i.Code,
+		&i.ZoneType,
+		&i.MaxDevices,
+		&i.NodeCodes,
+		&i.Geometry,
+		&i.IsLocked,
+	)
+	return i, err
+}
+
+const getTrafficZoneByID = `-- name: GetTrafficZoneByID :one
+SELECT id, map_version_id, sub_map_id, code, zone_type, max_devices, node_codes, geometry, is_locked FROM wcs.traffic_zones WHERE id = $1 LIMIT 1
+`
+
+func (q *Queries) GetTrafficZoneByID(ctx context.Context, id uuid.UUID) (WcsTrafficZone, error) {
+	row := q.db.QueryRow(ctx, getTrafficZoneByID, id)
+	var i WcsTrafficZone
+	err := row.Scan(
+		&i.ID,
+		&i.MapVersionID,
+		&i.SubMapID,
+		&i.Code,
+		&i.ZoneType,
+		&i.MaxDevices,
+		&i.NodeCodes,
+		&i.Geometry,
+		&i.IsLocked,
+	)
+	return i, err
+}
+
+const deleteTrafficZone = `-- name: DeleteTrafficZone :exec
+DELETE FROM wcs.traffic_zones WHERE id = $1
+`
+
+func (q *Queries) DeleteTrafficZone(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteTrafficZone, id)
+	return err
+}
+
 func (q *Queries) ListTrafficZonesByVersion(ctx context.Context, mapVersionID uuid.UUID) ([]WcsTrafficZone, error) {
 	rows, err := q.db.Query(ctx, listTrafficZonesByVersion, mapVersionID)
 	if err != nil {
@@ -906,8 +1018,8 @@ INSERT INTO wcs.location_bindings (
 )
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 ON CONFLICT (map_version_id, location_code) DO UPDATE
-SET catalog_id           = EXCLUDED.catalog_id,
-    external_location_id = EXCLUDED.external_location_id,
+SET catalog_id           = COALESCE(EXCLUDED.catalog_id, wcs.location_bindings.catalog_id),
+    external_location_id = COALESCE(EXCLUDED.external_location_id, wcs.location_bindings.external_location_id),
     location_type        = EXCLUDED.location_type,
     binding_type         = EXCLUDED.binding_type,
     physical_slot_ref    = EXCLUDED.physical_slot_ref,

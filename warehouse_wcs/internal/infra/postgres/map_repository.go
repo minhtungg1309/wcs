@@ -301,6 +301,10 @@ func (r *MapRepository) ListNodesByVersion(ctx context.Context, mapVersionID uui
 	return out, nil
 }
 
+func (r *MapRepository) DeleteNodeByID(ctx context.Context, id uuid.UUID) error {
+	return mapPGError(queriesFor(ctx, r.q).DeleteNodeByID(ctx, id))
+}
+
 func (r *MapRepository) DeleteNodesBySubMap(ctx context.Context, subMapID uuid.UUID) error {
 	return mapPGError(queriesFor(ctx, r.q).DeleteNodesBySubMap(ctx, subMapID))
 }
@@ -380,6 +384,10 @@ func (r *MapRepository) ListStationsByVersion(ctx context.Context, mapVersionID 
 	return out, nil
 }
 
+func (r *MapRepository) DeleteStationByID(ctx context.Context, id uuid.UUID) error {
+	return mapPGError(queriesFor(ctx, r.q).DeleteStationByID(ctx, id))
+}
+
 func (r *MapRepository) DeleteStationsBySubMap(ctx context.Context, subMapID uuid.UUID) error {
 	return mapPGError(queriesFor(ctx, r.q).DeleteStationsBySubMap(ctx, toNullUUID(&subMapID)))
 }
@@ -419,6 +427,32 @@ func (r *MapRepository) DeleteTopologyLink(ctx context.Context, id uuid.UUID) er
 	return mapPGError(queriesFor(ctx, r.q).DeleteTopologyLink(ctx, id))
 }
 
+func (r *MapRepository) UpsertTrafficZone(ctx context.Context, tz domain.TrafficZone) (domain.TrafficZone, error) {
+	row, err := queriesFor(ctx, r.q).UpsertTrafficZone(ctx, sqlcdb.UpsertTrafficZoneParams{
+		ID:           tz.ID,
+		MapVersionID: tz.MapVersionID,
+		SubMapID:     toNullUUID(tz.SubMapID),
+		Code:         tz.Code,
+		ZoneType:     tz.ZoneType,
+		MaxDevices:   int32(tz.MaxDevices),
+		NodeCodes:    nonNilStrings(tz.NodeCodes),
+		Geometry:     jsonOrEmpty(tz.Geometry),
+		IsLocked:     tz.IsLocked,
+	})
+	if err != nil {
+		return domain.TrafficZone{}, mapPGError(err)
+	}
+	return toDomainTrafficZone(row), nil
+}
+
+func (r *MapRepository) GetTrafficZoneByID(ctx context.Context, id uuid.UUID) (domain.TrafficZone, error) {
+	row, err := queriesFor(ctx, r.q).GetTrafficZoneByID(ctx, id)
+	if err != nil {
+		return domain.TrafficZone{}, mapPGError(err)
+	}
+	return toDomainTrafficZone(row), nil
+}
+
 func (r *MapRepository) ListTrafficZonesByVersion(ctx context.Context, mapVersionID uuid.UUID) ([]domain.TrafficZone, error) {
 	rows, err := queriesFor(ctx, r.q).ListTrafficZonesByVersion(ctx, mapVersionID)
 	if err != nil {
@@ -426,19 +460,13 @@ func (r *MapRepository) ListTrafficZonesByVersion(ctx context.Context, mapVersio
 	}
 	out := make([]domain.TrafficZone, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, domain.TrafficZone{
-			ID:           row.ID,
-			MapVersionID: row.MapVersionID,
-			SubMapID:     nullUUIDPtr(row.SubMapID),
-			Code:         row.Code,
-			ZoneType:     row.ZoneType,
-			MaxDevices:   int(row.MaxDevices),
-			NodeCodes:    row.NodeCodes,
-			Geometry:     row.Geometry,
-			IsLocked:     row.IsLocked,
-		})
+		out = append(out, toDomainTrafficZone(row))
 	}
 	return out, nil
+}
+
+func (r *MapRepository) DeleteTrafficZone(ctx context.Context, id uuid.UUID) error {
+	return mapPGError(queriesFor(ctx, r.q).DeleteTrafficZone(ctx, id))
 }
 
 // -----------------------------------------------------------------------------
@@ -479,6 +507,10 @@ func (r *MapRepository) ListLocationBindingsByVersion(ctx context.Context, mapVe
 		out = append(out, toDomainLocationBinding(row))
 	}
 	return out, nil
+}
+
+func (r *MapRepository) DeleteLocationBindingByID(ctx context.Context, id uuid.UUID) error {
+	return mapPGError(queriesFor(ctx, r.q).DeleteLocationBindingByID(ctx, id))
 }
 
 func (r *MapRepository) DeleteLocationBindingsBySubMap(ctx context.Context, subMapID uuid.UUID) error {
@@ -648,6 +680,20 @@ func toDomainTopologyLink(row sqlcdb.WcsTopologyLink) domain.TopologyLink {
 		Bidirectional:        row.Bidirectional,
 		Attributes:           row.Attributes,
 		IsEnabled:            row.IsEnabled,
+	}
+}
+
+func toDomainTrafficZone(row sqlcdb.WcsTrafficZone) domain.TrafficZone {
+	return domain.TrafficZone{
+		ID:           row.ID,
+		MapVersionID: row.MapVersionID,
+		SubMapID:     nullUUIDPtr(row.SubMapID),
+		Code:         row.Code,
+		ZoneType:     row.ZoneType,
+		MaxDevices:   int(row.MaxDevices),
+		NodeCodes:    row.NodeCodes,
+		Geometry:     row.Geometry,
+		IsLocked:     row.IsLocked,
 	}
 }
 

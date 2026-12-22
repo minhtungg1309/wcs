@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kiến trúc hệ thống kho thép tấm</title>
+  <style>
+    :root {
+      --color-paper: #f8fafc;
+      --color-ink: #0f172a;
+      --color-muted: #475569;
+      --color-accent: #0958b8;
+      --color-rule: #cbd5e1;
+      --font-sans: system-ui, -apple-system, sans-serif;
+      --font-mono: ui-monospace, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--color-paper); color: var(--color-ink); font-family: var(--font-sans); }
+    main { max-width: 1360px; margin: 0 auto; padding: clamp(20px, 4vw, 48px); }
+    h1 { margin: 0 0 8px; font-size: clamp(30px, 4vw, 52px); line-height: 1.12; letter-spacing: -.035em; }
+    h2 { margin: 0 0 8px; font-size: 18px; }
+    p { margin: 0; line-height: 1.6; }
+    header p, section p, footer { color: var(--color-muted); }
+    .diagram { margin: 24px 0 0; border: 1px solid var(--color-rule); border-radius: 8px; overflow-x: auto; }
+    .diagram:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; }
+    svg { display: block; width: 100%; min-width: 960px; height: auto; }
+    .node-name { font: 600 22px var(--font-sans); fill: var(--color-ink); }
+    .description { font: 15px var(--font-sans); fill: var(--color-muted); }
+    .eyebrow { font: 600 13px var(--font-mono); letter-spacing: .08em; fill: var(--color-muted); }
+    .wire-label { font: 600 13px var(--font-mono); fill: var(--color-muted); text-anchor: middle; }
+    .summary { display: grid; grid-template-columns: 1.45fr 1fr; gap: 24px; margin-top: 24px; }
+    .summary section { padding-top: 16px; border-top: 1px solid var(--color-rule); }
+    footer { margin-top: 24px; font-size: 14px; }
+    a { color: var(--color-accent); text-underline-offset: .2em; }
+    @media (max-width: 680px) { .summary { grid-template-columns: 1fr; } }
+    @media print { main { padding: 0; } svg { min-width: 0; } .diagram { overflow: visible; } }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Kiến trúc hệ thống kho thép tấm</h1>
+      <p>Ứng dụng web Next.js, backend NestJS dạng monolith theo mô-đun, PostgreSQL và MinIO.</p>
+    </header>
+
+    <figure class="diagram" tabindex="0" aria-label="Sơ đồ kiến trúc, có thể cuộn ngang trên màn hình hẹp">
+      <svg viewBox="0 0 1280 720" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="arch-title arch-desc">
+        <title id="arch-title">Kiến trúc warehouse_steel_plate</title>
+        <desc id="arch-desc">Trình duyệt tải giao diện từ Next.js và kết nối trực tiếp đến Socket.IO của NestJS. Next.js gọi REST API qua máy chủ. Các mô-đun nghiệp vụ của NestJS đọc ghi PostgreSQL qua Prisma. Mô-đun Media đọc ghi MinIO qua S3. Sau khi lưu giao dịch nhập hoặc xuất, sự kiện nội bộ được Socket.IO gửi tới giao diện.</desc>
+        <defs>
+          <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
+            <circle cx="2" cy="2" r="0.8" fill="#cbd5e1" opacity=".55"/>
+          </pattern>
+          <marker id="arrow" viewBox="0 0 8 8" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse">
+            <path d="M1 1 L7 4 L1 7" fill="none" stroke="#475569" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
+          </marker>
+          <marker id="arrow-link" viewBox="0 0 8 8" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse">
+            <path d="M1 1 L7 4 L1 7" fill="none" stroke="#0958b8" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
+          </marker>
+        </defs>
+
+        <rect width="1280" height="720" fill="#f8fafc"/>
+        <rect width="1280" height="720" fill="url(#dots)"/>
+        <rect x="440" y="72" width="404" height="580" rx="8" fill="#f1f5f9" stroke="#94a3b8" stroke-dasharray="5 4"/>
+        <rect x="996" y="288" width="244" height="364" rx="8" fill="#f1f5f9" stroke="#94a3b8" stroke-dasharray="5 4"/>
+        <text x="464" y="112" class="eyebrow">NESTJS · BACKEND MONOLITH</text>
+        <text x="1020" y="328" class="eyebrow">DOCKER COMPOSE</text>
+
+        <g fill="none" stroke="#0958b8" stroke-width="1.4" marker-end="url(#arrow-link)">
+          <line x1="164" y1="244" x2="164" y2="376"/>
+          <line x1="288" y1="444" x2="464" y2="444"/>
+        </g>
+        <g fill="none" stroke="#475569" stroke-width="1.4" marker-end="url(#arrow)">
+          <line x1="820" y1="416" x2="1020" y2="416"/>
+          <line x1="820" y1="572" x2="1020" y2="572"/>
+        </g>
+        <g fill="none" stroke="#475569" stroke-width="1.2" stroke-dasharray="5 4" marker-end="url(#arrow)">
+          <line x1="464" y1="192" x2="288" y2="192"/>
+          <line x1="560" y1="312" x2="560" y2="228"/>
+        </g>
+
+        <g>
+          <rect x="176" y="296" width="52" height="24" rx="2" fill="#f8fafc"/>
+          <text x="202" y="313" class="wire-label">HTTP</text>
+          <rect x="316" y="160" width="120" height="24" rx="2" fill="#f8fafc"/>
+          <text x="376" y="177" class="wire-label">SOCKET.IO</text>
+          <rect x="316" y="412" width="120" height="24" rx="2" fill="#f8fafc"/>
+          <text x="376" y="429" class="wire-label">REST /API</text>
+          <rect x="572" y="256" width="132" height="24" rx="2" fill="#f1f5f9"/>
+          <text x="638" y="273" class="wire-label">EVENTEMITTER2</text>
+          <rect x="860" y="384" width="120" height="24" rx="2" fill="#f8fafc"/>
+          <text x="920" y="401" class="wire-label">PRISMA</text>
+          <rect x="860" y="540" width="120" height="24" rx="2" fill="#f8fafc"/>
+          <text x="920" y="557" class="wire-label">S3</text>
+        </g>
+
+        <g>
+          <rect x="40" y="128" width="248" height="116" rx="6" fill="#ffffff" stroke="#94a3b8"/>
+          <text x="60" y="166" class="node-name">Trình duyệt</text>
+          <text x="60" y="196" class="description">Nhân viên kho · Quản trị</text>
+          <text x="60" y="220" class="description">Bản đồ 2D / 3D (Three.js)</text>
+
+          <rect x="40" y="376" width="248" height="128" rx="6" fill="#ffffff" stroke="#94a3b8"/>
+          <text x="60" y="414" class="node-name">Next.js</text>
+          <text x="60" y="444" class="description">App Router · React · Ant Design</text>
+          <text x="60" y="468" class="description">Server Actions · phiên đăng nhập</text>
+
+          <rect x="464" y="144" width="356" height="84" rx="6" fill="#ffffff" stroke="#94a3b8"/>
+          <text x="484" y="176" class="node-name">Socket.IO Gateway</text>
+          <text x="484" y="204" class="description">/realtime · vị trí, trạng thái lệnh, thông báo</text>
+
+          <rect x="464" y="312" width="356" height="184" rx="6" fill="#eaf3ff" stroke="#0958b8" stroke-width="1.5"/>
+          <text x="484" y="350" class="node-name">API và nghiệp vụ kho</text>
+          <text x="484" y="382" class="description">Xác thực JWT · RBAC · quyền theo kho</text>
+          <text x="484" y="410" class="description">Kho, tháp, vị trí · bản đồ</text>
+          <text x="484" y="438" class="description">Vật tư, quy cách · khay, tồn và phôi dư</text>
+          <text x="484" y="466" class="description">Lệnh nhập/xuất khay · thông báo</text>
+
+          <rect x="464" y="528" width="356" height="88" rx="6" fill="#ffffff" stroke="#94a3b8"/>
+          <text x="484" y="562" class="node-name">Media</text>
+          <text x="484" y="590" class="description">/api/media · tải lên và đọc tệp</text>
+
+          <rect x="1020" y="368" width="196" height="108" rx="6" fill="#ffffff" stroke="#94a3b8"/>
+          <text x="1040" y="404" class="node-name">PostgreSQL</text>
+          <text x="1040" y="432" class="description">Dữ liệu nghiệp vụ</text>
+          <text x="1040" y="456" class="description">Lịch sử và phân quyền</text>
+
+          <rect x="1020" y="528" width="196" height="88" rx="6" fill="#ffffff" stroke="#94a3b8"/>
+          <text x="1040" y="562" class="node-name">MinIO</text>
+          <text x="1040" y="590" class="description">Tệp và chứng từ</text>
+        </g>
+      </svg>
+    </figure>
+
+    <div class="summary">
+      <section>
+        <h2>Khi xác nhận nhập hoặc xuất khay</h2>
+        <p>Backend kiểm tra quyền theo kho và xử lý phương án cho kệ sâu hai vị trí. Một giao dịch ghi lệnh, vị trí và lịch sử di chuyển khay. Sau khi ghi thành công, Socket.IO gửi thay đổi để giao diện cập nhật bản đồ và trạng thái lệnh.</p>
+      </section>
+      <section>
+        <h2>Cách chạy theo cấu hình repo</h2>
+        <p>Next.js và NestJS chạy riêng, với cổng mặc định lần lượt là 3000 và 3100. Docker Compose khởi động PostgreSQL và MinIO. Tài liệu Swagger nằm tại <code>/api/docs</code>.</p>
+      </section>
+    </div>
+    <footer>
+      Đối chiếu mã nguồn
+      <a href="../manual-backend/src/app.module.ts">NestJS AppModule</a> ·
+      <a href="../manual-frontend/lib/serverFetch.ts">Next.js serverFetch</a> ·
+      <a href="../manual-backend/src/modules/realtime/realtime.gateway.ts">Socket.IO Gateway</a> ·
+      <a href="../manual-backend/prisma/schema.prisma">Prisma schema</a> ·
+      <a href="../docker-compose.yml">Docker Compose</a>
+    </footer>
+  </main>
+</body>
+</html>

@@ -29,6 +29,7 @@ import {
   DeleteOutlined,
   LinkOutlined,
   CopyOutlined,
+  PlayCircleOutlined,
 } from "@ant-design/icons";
 import CustomInput from "@/components/ui/CustomInput";
 import CustomSelect from "@/components/ui/CustomSelect";
@@ -55,6 +56,8 @@ import {
   saveWcsSubMapLayout,
   upsertWcsTopologyLink,
   deleteWcsTopologyLink,
+  upsertWcsTrafficZone,
+  deleteWcsTrafficZone,
   exportWcsLocations,
 } from "../../wcsActions";
 import type {
@@ -76,6 +79,7 @@ import {
   pointTypeToAreaType,
   serializeSubMapLayout,
   STATION_TYPE_OPTIONS,
+  TRAFFIC_ZONE_TYPE_OPTIONS,
   ZONE_TYPE_PRESETS,
   type WcsFloorZone,
 } from "./wcs-map-adapter";
@@ -153,6 +157,8 @@ function ProfileInner({ id }: { id: string }) {
     refreshFloor,
   } = useWarehouseConfig();
 
+  const [sidebarTab, setSidebarTab] = useState<"grid" | "area" | "traffic" | "position">("area");
+
   useEffect(() => {
     if (activeTab !== "grid" && activeTab !== "area" && activeTab !== "position") {
       setActiveTab("area");
@@ -222,9 +228,22 @@ function ProfileInner({ id }: { id: string }) {
     bidirectional: true,
   });
 
-  // --- Tab 2 (area = "Khu vực"): Named Zone cards (like manual-snoul) ---
+  // --- Tab 2 (area = "Khu vực"): Named Zone cards (like manual-snoul) + Traffic Zones ---
   const [floorZones, setFloorZones] = useState<WcsFloorZone[]>([]);
   const [zoneCollapseKeys, setZoneCollapseKeys] = useState<string[]>([]);
+  const [tzForm, setTzForm] = useState<{
+    code: string;
+    zone_type: string;
+    max_devices: number;
+    node_codes: string[];
+    is_locked: boolean;
+  }>({
+    code: "",
+    zone_type: "CAPACITY_LIMIT",
+    max_devices: 1,
+    node_codes: [],
+    is_locked: false,
+  });
 
   // --- Tab 3 (position = "Vị trí"): Cell inspector ---
   const [cellPointType, setCellPointType] = useState<string>("STORAGE");
@@ -548,6 +567,91 @@ function ProfileInner({ id }: { id: string }) {
       notify.success(`Đã tạo bản nháp v${res.data.revision}`);
       setCurrentVersionId(res.data.id);
       refreshGlobal();
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const handleCloneToDraft = async () => {
+    if (!currentVersionId) return;
+    setActionLoading("clone-draft");
+    try {
+      const res = await createWcsDraftMapVersion(id, currentVersionId);
+      if (!res.ok) {
+        notify.error(res.error);
+        return;
+      }
+      notify.success(`Đã nhân bản thành bản nháp v${res.data.revision}`);
+      setCurrentVersionId(res.data.id);
+      refreshGlobal();
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const handlePickCellsForTrafficZone = () => {
+    if (!currentSubMap) return;
+    const prefix = `map_${currentSubMap.id}:`;
+    const codes: string[] = [];
+    selectedCells.forEach((cell) => {
+      const cfg = savedNodes[`${prefix}${cell}`];
+      if (cfg?.code) codes.push(cfg.code);
+    });
+    if (codes.length === 0) {
+      notify.warning("Hãy chọn các ô đã có Node trên bản đồ trước khi gán vào Traffic Zone.");
+      return;
+    }
+    setTzForm((prev) => ({
+      ...prev,
+      node_codes: Array.from(new Set([...prev.node_codes, ...codes])),
+    }));
+  };
+
+  const handleSaveTrafficZone = async () => {
+    if (!currentVersionId || !isDraftVersion) return;
+    if (!tzForm.code.trim()) {
+      notify.warning("Vui lòng nhập mã Traffic Zone (VD: TZ-CROSS-01).");
+      return;
+    }
+    setActionLoading("save-tz");
+    try {
+      const res = await upsertWcsTrafficZone(currentVersionId, {
+        sub_map_id: currentSubMap?.id || null,
+        code: tzForm.code.trim(),
+        zone_type: tzForm.zone_type,
+        max_devices: tzForm.max_devices > 0 ? tzForm.max_devices : 1,
+        node_codes: tzForm.node_codes,
+        is_locked: tzForm.is_locked,
+      });
+      if (!res.ok) {
+        notify.error(res.error);
+        return;
+      }
+      notify.success(`Đã lưu Traffic Zone ${res.data.code}`);
+      setTzForm({
+        code: "",
+        zone_type: "CAPACITY_LIMIT",
+        max_devices: 1,
+        node_codes: [],
+        is_locked: false,
+      });
+      refreshFloor();
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const handleDeleteTrafficZone = async (zoneId: string, code: string) => {
+    if (!isDraftVersion) return;
+    setActionLoading(`del-tz-${zoneId}`);
+    try {
+      const res = await deleteWcsTrafficZone(zoneId);
+      if (!res.ok) {
+        notify.error(res.error);
+        return;
+      }
+      notify.success(`Đã xóa Traffic Zone ${code}`);
+      refreshFloor();
     } finally {
       setActionLoading(null);
     }
@@ -1111,6 +1215,18 @@ function ProfileInner({ id }: { id: string }) {
                 Nháp
               </Button>
             </Tooltip>
+            {currentVersionId && (
+              <Tooltip title="Nhân bản phiên bản đang xem thành bản nháp (DRAFT) mới">
+                <Button
+                  style={{ height: 35, borderRadius: 8 }}
+                  icon={<CopyOutlined />}
+                  loading={actionLoading === "clone-draft"}
+                  onClick={handleCloneToDraft}
+                >
+                  Clone
+                </Button>
+              </Tooltip>
+            )}
             <Tooltip title="Kiểm tra hợp lệ bản đồ">
               <Button
                 style={{ height: 35, borderRadius: 8 }}
@@ -1139,6 +1255,15 @@ function ProfileInner({ id }: { id: string }) {
                 loading={actionLoading === "export"}
                 onClick={handleExportLocations}
               />
+            </Tooltip>
+            <Tooltip title="Mở Giám sát & Giả lập chạy lệnh">
+              <Button
+                style={{ height: 35, borderRadius: 8, borderColor: "#059669", color: "#059669" }}
+                icon={<PlayCircleOutlined />}
+                onClick={() => router.push(`/warehouse/${id}/view`)}
+              >
+                Giám sát
+              </Button>
             </Tooltip>
 
             <span className="text-gray-300">|</span>
@@ -1216,19 +1341,22 @@ function ProfileInner({ id }: { id: string }) {
               <Segmented
                 size="middle"
                 shape="round"
-                value={activeTab}
+                value={sidebarTab}
                 onChange={(val) => {
+                  const nextTab = val as "grid" | "area" | "traffic" | "position";
                   setEditingId(null);
                   setSelectedCells(new Set());
-                  setActiveTab(val as TabKey);
+                  setSidebarTab(nextTab);
+                  setActiveTab(nextTab === "traffic" ? "position" : (nextTab as TabKey));
                 }}
                 options={[
                   { value: "grid", label: "Tầng" },
-                  { value: "area", label: "Khu vực" },
+                  { value: "area", label: "Vẽ ô" },
+                  { value: "traffic", label: "Luật GT" },
                   { value: "position", label: "Vị trí" },
                 ]}
                 block
-                style={{ border: "0.5px solid #076EB8", padding: 0, fontSize: 14 }}
+                style={{ border: "0.5px solid #076EB8", padding: 0, fontSize: 13 }}
                 className="!h-[35px] shrink-0"
               />
             </ConfigProvider>
@@ -1242,7 +1370,7 @@ function ProfileInner({ id }: { id: string }) {
               >
                 <div className="pb-4 pr-1 space-y-3">
                   {/* TAB 1: TẦNG (Quản lý từng tầng / Mặt sàn) */}
-                  {activeTab === "grid" && (
+                  {sidebarTab === "grid" && (
                     <div className="space-y-3">
                       <div
                         className="p-3 rounded-[8px] bg-white space-y-2.5"
@@ -1527,8 +1655,8 @@ function ProfileInner({ id }: { id: string }) {
                     </div>
                   )}
 
-                  {/* TAB 2: KHU VỰC (EXACT manual-snoul Collapse Cards!) */}
-                  {activeTab === "area" && (
+                  {/* TAB 2: VẼ Ô NHANH (Nhóm vẽ Node / Trạm / Vị trí WMS) */}
+                  {sidebarTab === "area" && (
                     <div className="flex flex-col gap-3">
                       <Collapse
                         activeKey={zoneCollapseKeys}
@@ -1586,36 +1714,62 @@ function ProfileInner({ id }: { id: string }) {
                                     isEditingThis ? "bg-[#F8FCFF]" : ""
                                   }`}
                                 >
-                                  <FormRow label="Loại khu vực" required>
-                                    <Select
-                                      disabled={!isDraftVersion}
-                                      className="w-full"
-                                      value={matchedPreset?.key}
-                                      onChange={(presetKey) => {
-                                        const preset = ZONE_TYPE_PRESETS.find(
-                                          (p) => p.key === presetKey,
-                                        );
-                                        if (!preset) return;
-                                        handleUpdateZoneMeta(zone.id, {
-                                          pointType: preset.pointType,
-                                          areaType: preset.areaType,
-                                          locationType: preset.locationType,
-                                          bindingType: preset.bindingType,
-                                          stationType: preset.stationType,
-                                        });
-                                      }}
-                                      options={ZONE_TYPE_PRESETS.map((p) => ({
-                                        value: p.key,
-                                        label: p.label,
-                                      }))}
-                                    />
+                                  <FormRow label="Loại ô (Mẫu vẽ)" required>
+                                    <div className="flex flex-col gap-1.5">
+                                      <Select
+                                        disabled={!isDraftVersion}
+                                        className="w-full"
+                                        value={matchedPreset?.key}
+                                        onChange={(presetKey) => {
+                                          const preset = ZONE_TYPE_PRESETS.find(
+                                            (p) => p.key === presetKey,
+                                          );
+                                          if (!preset) return;
+                                          const shortLabel = preset.label.split("(")[0].trim();
+                                          const isDefaultName =
+                                            !zone.name ||
+                                            zone.name.startsWith("Khu vực ") ||
+                                            ZONE_TYPE_PRESETS.some((p) =>
+                                              p.label.startsWith(zone.name),
+                                            );
+                                          handleUpdateZoneMeta(zone.id, {
+                                            pointType: preset.pointType,
+                                            areaType: preset.areaType,
+                                            locationType: preset.locationType,
+                                            bindingType: preset.bindingType,
+                                            stationType: preset.stationType,
+                                            ...(isDefaultName ? { name: shortLabel } : {}),
+                                            code: preset.key,
+                                          });
+                                        }}
+                                        options={ZONE_TYPE_PRESETS.map((p) => ({
+                                          value: p.key,
+                                          label: p.label,
+                                        }))}
+                                      />
+                                      <div className="flex flex-wrap gap-1">
+                                        <Tag color="blue" style={{ fontSize: 10, margin: 0 }}>
+                                          Node ({zone.pointType})
+                                        </Tag>
+                                        {zone.stationType && (
+                                          <Tag color="purple" style={{ fontSize: 10, margin: 0 }}>
+                                            + Trạm ({zone.stationType})
+                                          </Tag>
+                                        )}
+                                        {zone.locationType && (
+                                          <Tag color="green" style={{ fontSize: 10, margin: 0 }}>
+                                            + Vị trí WMS ({zone.locationType})
+                                          </Tag>
+                                        )}
+                                      </div>
+                                    </div>
                                   </FormRow>
 
-                                  <FormRow label="Tên khu vực" required>
+                                  <FormRow label="Tên nhóm">
                                     <CustomInput
                                       disabled={!isDraftVersion}
                                       className="!h-[35px] !text-[#484848] !rounded-[8px]"
-                                      placeholder="Nhập tên khu vực"
+                                      placeholder="Tự điền theo loại ô"
                                       value={zone.name}
                                       onChange={(e) =>
                                         handleUpdateZoneMeta(zone.id, { name: e.target.value })
@@ -1623,11 +1777,11 @@ function ProfileInner({ id }: { id: string }) {
                                     />
                                   </FormRow>
 
-                                  <FormRow label="Mã khu vực" required>
+                                  <FormRow label="Tiền tố mã">
                                     <CustomInput
                                       disabled={!isDraftVersion}
                                       className="!h-[35px] !text-[#484848] !rounded-[8px]"
-                                      placeholder="Nhập mã khu vực"
+                                      placeholder="VD: STORAGE, INBOUND, LIFTER"
                                       value={zone.code}
                                       onChange={(e) =>
                                         handleUpdateZoneMeta(zone.id, { code: e.target.value })
@@ -1678,7 +1832,7 @@ function ProfileInner({ id }: { id: string }) {
                             onClick={handleAddZone}
                             className="!h-[34px] !text-[13px] !border-[#076EB8] !text-[#076EB8] rounded-lg font-medium"
                           >
-                            Thêm mới
+                            + Thêm nhóm vẽ ô
                           </Button>
                           <Button size="small" onClick={handleAutoConnectEdges}>
                             Tự nối đường đi (Edge)
@@ -1688,8 +1842,176 @@ function ProfileInner({ id }: { id: string }) {
                     </div>
                   )}
 
-                  {/* TAB 3: VỊ TRÍ (matching manual-snoul) */}
-                  {activeTab === "position" && (
+                  {/* TAB 3: LUẬT GIAO THÔNG (wcs.traffic_zones) */}
+                  {sidebarTab === "traffic" && (
+                    <div className="flex flex-col gap-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[13px] font-semibold text-[#076EB8]">
+                          Vùng luật giao thông (Traffic Zones)
+                        </span>
+                        <Tag color="blue" style={{ margin: 0 }}>
+                          {(wcsSnapshot?.traffic_zones || []).filter(
+                            (z) => !z.sub_map_id || z.sub_map_id === currentSubMap?.id,
+                          ).length}
+                        </Tag>
+                      </div>
+                      <p className="text-[12px] text-gray-500 -mt-1.5">
+                        Đặt giới hạn số xe, khóa cửa an toàn hoặc vùng cấm lên các Node đã vẽ (1 Node có thể thuộc nhiều Traffic Zone).
+                      </p>
+
+                      {(wcsSnapshot?.traffic_zones || [])
+                        .filter((z) => !z.sub_map_id || z.sub_map_id === currentSubMap?.id)
+                        .map((tz) => (
+                          <div
+                            key={tz.id}
+                            className="bg-white rounded-[8px] px-3 py-2 flex items-center justify-between gap-2"
+                            style={{ border: "0.5px solid #cbd5e1" }}
+                          >
+                            <div
+                              className="flex flex-col min-w-0 cursor-pointer"
+                              onClick={() => {
+                                if (!isDraftVersion) return;
+                                setTzForm({
+                                  code: tz.code,
+                                  zone_type: tz.zone_type,
+                                  max_devices: tz.max_devices,
+                                  node_codes: tz.node_codes || [],
+                                  is_locked: tz.is_locked,
+                                });
+                              }}
+                            >
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-[13px] font-medium text-[#1e293b] truncate">
+                                  {tz.code}
+                                </span>
+                                <Tag
+                                  color={tz.is_locked ? "red" : "geekblue"}
+                                  style={{ fontSize: 10, lineHeight: "16px", margin: 0 }}
+                                >
+                                  {tz.zone_type}
+                                </Tag>
+                              </div>
+                              <span className="text-[11px] text-gray-500">
+                                Tối đa {tz.max_devices} xe · {(tz.node_codes || []).length} node
+                                {tz.is_locked ? " · Đang khóa" : ""}
+                              </span>
+                            </div>
+                            {isDraftVersion && (
+                              <Button
+                                size="small"
+                                danger
+                                type="text"
+                                icon={<DeleteOutlined />}
+                                loading={actionLoading === `del-tz-${tz.id}`}
+                                onClick={() => handleDeleteTrafficZone(tz.id, tz.code)}
+                              />
+                            )}
+                          </div>
+                        ))}
+
+                      {isDraftVersion && currentSubMap && (
+                        <div
+                          className="bg-white rounded-[8px] p-3 flex flex-col gap-2.5"
+                          style={{
+                            border: "0.5px solid #076EB8",
+                            boxShadow: "0px 4px 4px 0px rgba(0, 0, 0, 0.05)",
+                          }}
+                        >
+                          <span className="text-[13px] font-medium text-[#076EB8]">
+                            Tạo / Cập nhật Traffic Zone
+                          </span>
+                          <FormRow label="Mã vùng" required>
+                            <CustomInput
+                              className="!h-[34px] !text-[13px] !rounded-[8px]"
+                              placeholder="VD: TZ-CROSS-01"
+                              value={tzForm.code}
+                              onChange={(e) =>
+                                setTzForm((p) => ({ ...p, code: e.target.value }))
+                              }
+                            />
+                          </FormRow>
+                          <FormRow label="Loại luật" required>
+                            <Select
+                              className="w-full"
+                              value={tzForm.zone_type}
+                              onChange={(v) => setTzForm((p) => ({ ...p, zone_type: v }))}
+                              options={TRAFFIC_ZONE_TYPE_OPTIONS}
+                            />
+                          </FormRow>
+                          <FormRow label="Số xe tối đa">
+                            <div className="flex items-center justify-between gap-2">
+                              <Input
+                                type="number"
+                                min={1}
+                                style={{ width: 90 }}
+                                value={tzForm.max_devices}
+                                onChange={(e) =>
+                                  setTzForm((p) => ({
+                                    ...p,
+                                    max_devices: Math.max(1, Number(e.target.value) || 1),
+                                  }))
+                                }
+                              />
+                              <div className="flex items-center gap-1.5 text-[12px] text-gray-600">
+                                <span>Khóa vùng</span>
+                                <Switch
+                                  size="small"
+                                  checked={tzForm.is_locked}
+                                  onChange={(v) => setTzForm((p) => ({ ...p, is_locked: v }))}
+                                />
+                              </div>
+                            </div>
+                          </FormRow>
+                          <FormRow label="Node áp dụng">
+                            <div className="flex flex-col gap-1.5">
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="text-[12px] text-gray-500">
+                                  Đã gán: {tzForm.node_codes.length} node
+                                </span>
+                                <Button
+                                  size="small"
+                                  disabled={selectedCells.size === 0}
+                                  onClick={handlePickCellsForTrafficZone}
+                                >
+                                  + Lấy từ {selectedCells.size} ô đang chọn
+                                </Button>
+                              </div>
+                              {tzForm.node_codes.length > 0 && (
+                                <div className="flex flex-wrap gap-1 max-h-[84px] overflow-y-auto">
+                                  {tzForm.node_codes.map((nc) => (
+                                    <Tag
+                                      key={nc}
+                                      closable
+                                      onClose={() =>
+                                        setTzForm((p) => ({
+                                          ...p,
+                                          node_codes: p.node_codes.filter((c) => c !== nc),
+                                        }))
+                                      }
+                                      style={{ fontSize: 10, margin: 0 }}
+                                    >
+                                      {nc}
+                                    </Tag>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          </FormRow>
+                          <Button
+                            type="primary"
+                            loading={actionLoading === "save-tz"}
+                            onClick={handleSaveTrafficZone}
+                            style={{ background: "#076EB8" }}
+                          >
+                            Lưu Traffic Zone
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* TAB 4: VỊ TRÍ (matching manual-snoul) */}
+                  {sidebarTab === "position" && (
                     <div
                       className="flex flex-col gap-3 bg-white p-4 rounded-[8px]"
                       style={{

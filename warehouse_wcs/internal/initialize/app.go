@@ -3,12 +3,19 @@ package initialize
 import (
 	"context"
 	"fmt"
+	"github.com/redis/go-redis/v9"
 	"net/http"
+	"os"
 	"time"
+	"warehouse_wcs/internal/infra/redisstate"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/zap"
 
+	"warehouse_wcs/internal/device"
+	"warehouse_wcs/internal/engine"
+	"warehouse_wcs/internal/execution"
+	"warehouse_wcs/internal/gateway"
 	"warehouse_wcs/internal/infra/config"
 	"warehouse_wcs/internal/infra/logger"
 	"warehouse_wcs/internal/infra/postgres"
@@ -17,11 +24,15 @@ import (
 )
 
 type App struct {
-	Cfg        *config.Config
-	Log        *zap.Logger
-	Pool       *pgxpool.Pool
-	MapService *mapspace.Service
-	HTTPServer *http.Server
+	Cfg           *config.Config
+	Log           *zap.Logger
+	Pool          *pgxpool.Pool
+	MapService    *mapspace.Service
+	ExecService   *execution.Service
+	DeviceService *device.Service
+	StateCache    *redis.Client
+	LeaseManager  *postgres.LeaseManager
+	HTTPServer    *http.Server
 }
 
 func Build(ctx context.Context, cfgPath string) (*App, error) {
@@ -52,12 +63,44 @@ func Build(ctx context.Context, cfgPath string) (*App, error) {
 	}
 	log.Info("PostgreSQL connected")
 
-	// Clean Architecture DI wiring (Map domain)
+	// Clean Architecture DI wiring (Map + Engine + Gateway + Execution domains)
 	txMgr := postgres.NewTxManager(pool)
 	mapRepo := postgres.NewMapRepository(pool)
+	execRepo := postgres.NewExecutionRepository(pool)
+	wfRepo := postgres.NewWorkflowRepository(pool)
 	mapSvc := mapspace.NewService(mapRepo, txMgr)
 
-	api := httpadapter.NewServer(mapSvc, log, httpadapter.Options{
+	mapCache := engine.NewMapCache(mapSvc)
+	worldState := postgres.NewLeaseManager(pool)
+
+	adapterReg := gateway.NewRegistry()
+	adapterReg.Register(gateway.NewGRPCAdapter("REAL", ""))
+	adapterReg.Register(gateway.NewGRPCAdapter("SIM", cfg.Gateway.SimulationEndpoint))
+
+	var stateCache *redis.Client
+	var stateReader *redisstate.Reader
+	if cfg.Redis.Addr != "" {
+		username := os.Getenv("WCS_REDIS_USERNAME")
+		if username == "" {
+			username = cfg.Redis.Username
+		}
+		password := os.Getenv("WCS_REDIS_PASSWORD")
+		if password == "" {
+			password = cfg.Redis.Password
+		}
+		stateCache = redis.NewClient(&redis.Options{Addr: cfg.Redis.Addr, Username: username, Password: password, AuthEmptyPassword: username != "" && password == "", DB: cfg.Redis.DB, DialTimeout: 500 * time.Millisecond, ReadTimeout: 500 * time.Millisecond, WriteTimeout: 500 * time.Millisecond, MaxRetries: 0})
+		stateReader = redisstate.New(stateCache)
+	}
+	var deviceSvc *device.Service
+	if stateReader == nil {
+		deviceSvc = device.NewService(execRepo, mapRepo, txMgr, adapterReg, nil)
+	} else {
+		deviceSvc = device.NewService(execRepo, mapRepo, txMgr, adapterReg, stateReader)
+	}
+
+	execSvc := execution.NewService(execRepo, wfRepo, mapRepo, txMgr, adapterReg, deviceSvc, mapCache, worldState, log)
+
+	api := httpadapter.NewServer(mapSvc, execSvc, deviceSvc, log, httpadapter.Options{
 		Mode:          cfg.Server.Mode,
 		EnableSwagger: cfg.Server.EnableSwagger,
 	})
@@ -71,15 +114,23 @@ func Build(ctx context.Context, cfgPath string) (*App, error) {
 	}
 
 	return &App{
-		Cfg:        cfg,
-		Log:        log,
-		Pool:       pool,
-		MapService: mapSvc,
-		HTTPServer: httpSrv,
+		Cfg:           cfg,
+		Log:           log,
+		Pool:          pool,
+		MapService:    mapSvc,
+		ExecService:   execSvc,
+		DeviceService: deviceSvc,
+		StateCache:    stateCache,
+		LeaseManager:  worldState,
+		HTTPServer:    httpSrv,
 	}, nil
 }
 
 func (a *App) Run(ctx context.Context) error {
+	if a.StateCache != nil {
+		go a.LeaseManager.Mirror(ctx, a.StateCache)
+		defer a.StateCache.Close()
+	}
 	errCh := make(chan error, 1)
 	go func() {
 		a.Log.Info("HTTP API listening",

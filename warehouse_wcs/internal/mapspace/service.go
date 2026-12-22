@@ -148,6 +148,299 @@ func (s *Service) CreateDraftMapVersion(ctx context.Context, siteID uuid.UUID) (
 	return created, err
 }
 
+// CloneDraftMapVersion creates a new DRAFT map version cloned from an existing version of the same site.
+// All sub_maps, nodes, edges, stations, topology_links, traffic_zones, location_bindings (preserving WMS pairing),
+// and binding_access_points are deep-copied with newly generated UUIDs.
+func (s *Service) CloneDraftMapVersion(ctx context.Context, siteID, sourceVersionID uuid.UUID) (domain.MapVersion, error) {
+	var created domain.MapVersion
+	err := s.txMgr.WithTx(ctx, func(txCtx context.Context) error {
+		if _, err := s.repo.GetSiteByID(txCtx, siteID); err != nil {
+			return err
+		}
+		srcMV, err := s.repo.GetMapVersionByID(txCtx, sourceVersionID)
+		if err != nil {
+			return err
+		}
+		if srcMV.SiteID != siteID {
+			return fmt.Errorf("%w: source map version does not belong to site", domain.ErrInvalidInput)
+		}
+
+		maxRev, err := s.repo.GetMaxMapRevision(txCtx, siteID)
+		if err != nil {
+			return err
+		}
+		newMV, err := s.repo.CreateMapVersion(txCtx, domain.MapVersion{
+			ID:              uuid.New(),
+			SiteID:          siteID,
+			Revision:        maxRev + 1,
+			CatalogRevision: srcMV.CatalogRevision,
+			Status:          domain.MapVersionDraft,
+		})
+		if err != nil {
+			return err
+		}
+
+		subMaps, err := s.repo.ListSubMapsByVersion(txCtx, sourceVersionID)
+		if err != nil {
+			return err
+		}
+		nodes, err := s.repo.ListNodesByVersion(txCtx, sourceVersionID)
+		if err != nil {
+			return err
+		}
+		edges, err := s.repo.ListEdgesByVersion(txCtx, sourceVersionID)
+		if err != nil {
+			return err
+		}
+		stations, err := s.repo.ListStationsByVersion(txCtx, sourceVersionID)
+		if err != nil {
+			return err
+		}
+		links, err := s.repo.ListTopologyLinksByVersion(txCtx, sourceVersionID)
+		if err != nil {
+			return err
+		}
+		zones, err := s.repo.ListTrafficZonesByVersion(txCtx, sourceVersionID)
+		if err != nil {
+			return err
+		}
+		bindings, err := s.repo.ListLocationBindingsByVersion(txCtx, sourceVersionID)
+		if err != nil {
+			return err
+		}
+		aps, err := s.repo.ListBindingAccessPointsByVersion(txCtx, sourceVersionID)
+		if err != nil {
+			return err
+		}
+
+		subMapIDMap := make(map[uuid.UUID]uuid.UUID, len(subMaps))
+		for _, sm := range subMaps {
+			newID := uuid.New()
+			saved, err := s.repo.UpsertSubMap(txCtx, domain.SubMap{
+				ID:               newID,
+				SiteID:           sm.SiteID,
+				AreaID:           sm.AreaID,
+				MapVersionID:     newMV.ID,
+				Code:             sm.Code,
+				FloorNo:          sm.FloorNo,
+				CoordinateSystem: sm.CoordinateSystem,
+				WidthMM:          sm.WidthMM,
+				HeightMM:         sm.HeightMM,
+				OriginXMM:        sm.OriginXMM,
+				OriginYMM:        sm.OriginYMM,
+				BackgroundURL:    sm.BackgroundURL,
+				Attributes:       sm.Attributes,
+				IsActive:         sm.IsActive,
+			})
+			if err != nil {
+				return err
+			}
+			subMapIDMap[sm.ID] = saved.ID
+		}
+
+		nodeIDMap := make(map[uuid.UUID]uuid.UUID, len(nodes))
+		for _, n := range nodes {
+			newSubMapID, ok := subMapIDMap[n.SubMapID]
+			if !ok {
+				continue
+			}
+			saved, err := s.repo.UpsertNode(txCtx, domain.Node{
+				ID:                   uuid.New(),
+				SubMapID:             newSubMapID,
+				Code:                 n.Code,
+				X:                    n.X,
+				Y:                    n.Y,
+				Z:                    n.Z,
+				HeadingDeg:           n.HeadingDeg,
+				PointType:            n.PointType,
+				RequiredCapabilities: n.RequiredCapabilities,
+				Attributes:           n.Attributes,
+				IsEnabled:            n.IsEnabled,
+			})
+			if err != nil {
+				return err
+			}
+			nodeIDMap[n.ID] = saved.ID
+		}
+
+		for _, e := range edges {
+			newSubMapID, ok0 := subMapIDMap[e.SubMapID]
+			newFromID, ok1 := nodeIDMap[e.FromNodeID]
+			newToID, ok2 := nodeIDMap[e.ToNodeID]
+			if !ok0 || !ok1 || !ok2 {
+				continue
+			}
+			if _, err := s.repo.UpsertEdge(txCtx, domain.Edge{
+				ID:                   uuid.New(),
+				SubMapID:             newSubMapID,
+				FromNodeID:           newFromID,
+				ToNodeID:             newToID,
+				EdgeType:             e.EdgeType,
+				DistanceMM:           e.DistanceMM,
+				CostWeight:           e.CostWeight,
+				MaxVelocityMMS:       e.MaxVelocityMMS,
+				LimitWeightKG:        e.LimitWeightKG,
+				RequiredCapabilities: e.RequiredCapabilities,
+				ControlPoints:        e.ControlPoints,
+				Attributes:           e.Attributes,
+				IsEnabled:            e.IsEnabled,
+			}); err != nil {
+				return err
+			}
+		}
+
+		stationIDMap := make(map[uuid.UUID]uuid.UUID, len(stations))
+		for _, st := range stations {
+			var newSubMapID *uuid.UUID
+			if st.SubMapID != nil {
+				if mapped, ok := subMapIDMap[*st.SubMapID]; ok {
+					newSubMapID = &mapped
+				}
+			}
+			var newNodeID *uuid.UUID
+			if st.NodeID != nil {
+				if mapped, ok := nodeIDMap[*st.NodeID]; ok {
+					newNodeID = &mapped
+				}
+			}
+			saved, err := s.repo.UpsertStation(txCtx, domain.Station{
+				ID:           uuid.New(),
+				SiteID:       st.SiteID,
+				AreaID:       st.AreaID,
+				MapVersionID: newMV.ID,
+				SubMapID:     newSubMapID,
+				NodeID:       newNodeID,
+				Code:         st.Code,
+				StationType:  st.StationType,
+				CarryMode:    st.CarryMode,
+				Capacity:     st.Capacity,
+				Attributes:   st.Attributes,
+				Status:       st.Status,
+			})
+			if err != nil {
+				return err
+			}
+			stationIDMap[st.ID] = saved.ID
+		}
+
+		for _, l := range links {
+			newFrom, ok1 := stationIDMap[l.FromStationID]
+			newTo, ok2 := stationIDMap[l.ToStationID]
+			if !ok1 || !ok2 {
+				continue
+			}
+			if _, err := s.repo.UpsertTopologyLink(txCtx, domain.TopologyLink{
+				ID:                   uuid.New(),
+				MapVersionID:         newMV.ID,
+				FromStationID:        newFrom,
+				ToStationID:          newTo,
+				LinkType:             l.LinkType,
+				RequiredCapabilities: l.RequiredCapabilities,
+				TravelCostMS:         l.TravelCostMS,
+				Bidirectional:        l.Bidirectional,
+				Attributes:           l.Attributes,
+				IsEnabled:            l.IsEnabled,
+			}); err != nil {
+				return err
+			}
+		}
+
+		for _, tz := range zones {
+			var newSubMapID *uuid.UUID
+			if tz.SubMapID != nil {
+				if mapped, ok := subMapIDMap[*tz.SubMapID]; ok {
+					newSubMapID = &mapped
+				}
+			}
+			if _, err := s.repo.UpsertTrafficZone(txCtx, domain.TrafficZone{
+				ID:           uuid.New(),
+				MapVersionID: newMV.ID,
+				SubMapID:     newSubMapID,
+				Code:         tz.Code,
+				ZoneType:     tz.ZoneType,
+				MaxDevices:   tz.MaxDevices,
+				NodeCodes:    tz.NodeCodes,
+				Geometry:     tz.Geometry,
+				IsLocked:     tz.IsLocked,
+			}); err != nil {
+				return err
+			}
+		}
+
+		bindingIDMap := make(map[uuid.UUID]uuid.UUID, len(bindings))
+		for _, b := range bindings {
+			saved, err := s.repo.UpsertLocationBinding(txCtx, domain.LocationBinding{
+				ID:                 uuid.New(),
+				SiteID:             b.SiteID,
+				MapVersionID:       newMV.ID,
+				CatalogID:          b.CatalogID,
+				ExternalLocationID: b.ExternalLocationID,
+				LocationCode:       b.LocationCode,
+				LocationType:       b.LocationType,
+				BindingType:        b.BindingType,
+				PhysicalSlotRef:    b.PhysicalSlotRef,
+				AreaID:             b.AreaID,
+				LaneCode:           b.LaneCode,
+				DepthIndex:         b.DepthIndex,
+				DeviceAddress:      b.DeviceAddress,
+				MaxWeightKG:        b.MaxWeightKG,
+				IsEnabled:          b.IsEnabled,
+			})
+			if err != nil {
+				return err
+			}
+			bindingIDMap[b.ID] = saved.ID
+		}
+
+		for _, ap := range aps {
+			newBindingID, ok := bindingIDMap[ap.BindingID]
+			if !ok {
+				continue
+			}
+			var newSubMapID *uuid.UUID
+			if ap.SubMapID != nil {
+				if mapped, ok := subMapIDMap[*ap.SubMapID]; ok {
+					newSubMapID = &mapped
+				}
+			}
+			var newAccessNodeID *uuid.UUID
+			if ap.AccessNodeID != nil {
+				if mapped, ok := nodeIDMap[*ap.AccessNodeID]; ok {
+					newAccessNodeID = &mapped
+				}
+			}
+			var newStationID *uuid.UUID
+			if ap.StationID != nil {
+				if mapped, ok := stationIDMap[*ap.StationID]; ok {
+					newStationID = &mapped
+				}
+			}
+			if newAccessNodeID == nil && newStationID == nil {
+				continue
+			}
+			if _, err := s.repo.InsertBindingAccessPoint(txCtx, domain.BindingAccessPoint{
+				ID:                   uuid.New(),
+				BindingID:            newBindingID,
+				SubMapID:             newSubMapID,
+				AccessNodeID:         newAccessNodeID,
+				StationID:            newStationID,
+				Operation:            ap.Operation,
+				ApproachDir:          ap.ApproachDir,
+				DeviceClass:          ap.DeviceClass,
+				RequiredCapabilities: ap.RequiredCapabilities,
+				Priority:             ap.Priority,
+				IsEnabled:            ap.IsEnabled,
+			}); err != nil {
+				return err
+			}
+		}
+
+		created = newMV
+		return nil
+	})
+	return created, err
+}
+
 type MapSnapshot struct {
 	Site          domain.Site                 `json:"site"`
 	Version       domain.MapVersion           `json:"version"`
@@ -239,17 +532,18 @@ func (s *Service) ValidateMapVersion(ctx context.Context, versionID uuid.UUID) (
 		Errors:   []string{},
 		Warnings: []string{},
 		Summary: map[string]int{
-			"sub_maps":  len(snap.SubMaps),
-			"nodes":     len(snap.Nodes),
-			"edges":     len(snap.Edges),
-			"stations":  len(snap.Stations),
-			"bindings":  len(snap.Bindings),
-			"links":     len(snap.TopologyLinks),
-			"storage":   0,
-			"buffer":    0,
-			"handoff":   0,
-			"floor":     0,
-			"unpaired":  0,
+			"sub_maps":      len(snap.SubMaps),
+			"nodes":         len(snap.Nodes),
+			"edges":         len(snap.Edges),
+			"stations":      len(snap.Stations),
+			"traffic_zones": len(snap.TrafficZones),
+			"bindings":      len(snap.Bindings),
+			"links":         len(snap.TopologyLinks),
+			"storage":       0,
+			"buffer":        0,
+			"handoff":       0,
+			"floor":         0,
+			"unpaired":      0,
 		},
 	}
 
@@ -260,6 +554,73 @@ func (s *Service) ValidateMapVersion(ctx context.Context, versionID uuid.UUID) (
 		report.Errors = append(report.Errors, "Chưa có ô vị trí (location_bindings) nào.")
 	}
 
+	subMapByID := make(map[uuid.UUID]domain.SubMap, len(snap.SubMaps))
+	for _, sm := range snap.SubMaps {
+		subMapByID[sm.ID] = sm
+	}
+	areaByID := make(map[uuid.UUID]domain.OperationalArea, len(snap.Areas))
+	for _, a := range snap.Areas {
+		areaByID[a.ID] = a
+	}
+
+	// 1. Node coordinate collision check & lookup indices
+	type coordKey struct {
+		subMapID uuid.UUID
+		x, y, z  int
+	}
+	nodeByID := make(map[uuid.UUID]domain.Node, len(snap.Nodes))
+	nodeCodesGlobal := make(map[string]bool, len(snap.Nodes))
+	nodeCodesBySubMap := make(map[uuid.UUID]map[string]bool, len(snap.SubMaps))
+	seenCoord := make(map[coordKey]string, len(snap.Nodes))
+	for _, n := range snap.Nodes {
+		nodeByID[n.ID] = n
+		nodeCodesGlobal[n.Code] = true
+		if nodeCodesBySubMap[n.SubMapID] == nil {
+			nodeCodesBySubMap[n.SubMapID] = make(map[string]bool)
+		}
+		nodeCodesBySubMap[n.SubMapID][n.Code] = true
+
+		ck := coordKey{subMapID: n.SubMapID, x: n.X, y: n.Y, z: n.Z}
+		if prevCode, dup := seenCoord[ck]; dup {
+			smCode := subMapByID[n.SubMapID].Code
+			report.Errors = append(report.Errors, fmt.Sprintf("Trùng tọa độ (%d,%d,%d) trên tầng %s giữa node %s và %s.", n.X, n.Y, n.Z, smCode, prevCode, n.Code))
+		} else {
+			seenCoord[ck] = n.Code
+		}
+	}
+
+	// 2. Station & TopologyLink integrity checks
+	stationByID := make(map[uuid.UUID]domain.Station, len(snap.Stations))
+	for _, st := range snap.Stations {
+		stationByID[st.ID] = st
+	}
+	for _, l := range snap.TopologyLinks {
+		if l.FromStationID == l.ToStationID {
+			report.Errors = append(report.Errors, fmt.Sprintf("Topology link %s tự nối vào chính nó.", l.ID.String()))
+			continue
+		}
+		if _, ok := stationByID[l.FromStationID]; !ok {
+			report.Errors = append(report.Errors, fmt.Sprintf("Topology link %s tham chiếu from_station_id không tồn tại.", l.ID.String()))
+		}
+		if _, ok := stationByID[l.ToStationID]; !ok {
+			report.Errors = append(report.Errors, fmt.Sprintf("Topology link %s tham chiếu to_station_id không tồn tại.", l.ID.String()))
+		}
+	}
+
+	// 3. TrafficZone node_codes integrity checks
+	for _, tz := range snap.TrafficZones {
+		for _, nc := range tz.NodeCodes {
+			if tz.SubMapID != nil {
+				if !nodeCodesBySubMap[*tz.SubMapID][nc] {
+					report.Errors = append(report.Errors, fmt.Sprintf("TrafficZone %s tham chiếu node %s không tồn tại trên sub_map được gán.", tz.Code, nc))
+				}
+			} else if !nodeCodesGlobal[nc] {
+				report.Errors = append(report.Errors, fmt.Sprintf("TrafficZone %s tham chiếu node %s không tồn tại trong map version.", tz.Code, nc))
+			}
+		}
+	}
+
+	// 4. Binding & access point checks
 	apByBinding := make(map[uuid.UUID]int, len(snap.AccessPoints))
 	for _, ap := range snap.AccessPoints {
 		apByBinding[ap.BindingID]++
@@ -282,6 +643,61 @@ func (s *Service) ValidateMapVersion(ctx context.Context, versionID uuid.UUID) (
 		if apByBinding[b.ID] == 0 {
 			report.Errors = append(report.Errors, fmt.Sprintf("Ô %s chưa có điểm tiếp cận (binding_access_points).", b.LocationCode))
 		}
+	}
+
+	// 5. Graph connectivity & dead-end warnings (for graph-based sub_maps that have edges)
+	inDeg := make(map[uuid.UUID]int, len(snap.Nodes))
+	outDeg := make(map[uuid.UUID]int, len(snap.Nodes))
+	adj := make(map[uuid.UUID][]uuid.UUID, len(snap.Nodes))
+	subMapHasEdges := make(map[uuid.UUID]bool, len(snap.SubMaps))
+	for _, e := range snap.Edges {
+		if !e.IsEnabled {
+			continue
+		}
+		subMapHasEdges[e.SubMapID] = true
+		outDeg[e.FromNodeID]++
+		inDeg[e.ToNodeID]++
+		adj[e.FromNodeID] = append(adj[e.FromNodeID], e.ToNodeID)
+	}
+	for _, l := range snap.TopologyLinks {
+		if !l.IsEnabled {
+			continue
+		}
+		fromSt, ok1 := stationByID[l.FromStationID]
+		toSt, ok2 := stationByID[l.ToStationID]
+		if ok1 && ok2 && fromSt.NodeID != nil && toSt.NodeID != nil {
+			adj[*fromSt.NodeID] = append(adj[*fromSt.NodeID], *toSt.NodeID)
+			outDeg[*fromSt.NodeID]++
+			inDeg[*toSt.NodeID]++
+			if l.Bidirectional {
+				adj[*toSt.NodeID] = append(adj[*toSt.NodeID], *fromSt.NodeID)
+				outDeg[*toSt.NodeID]++
+				inDeg[*fromSt.NodeID]++
+			}
+		}
+	}
+
+	isolatedCount := 0
+	deadEndCount := 0
+	for _, n := range snap.Nodes {
+		if !n.IsEnabled || !subMapHasEdges[n.SubMapID] {
+			continue
+		}
+		sm := subMapByID[n.SubMapID]
+		if areaByID[sm.AreaID].AreaType == domain.AreaTypeDirectStorage {
+			continue
+		}
+		if inDeg[n.ID] == 0 && outDeg[n.ID] == 0 {
+			isolatedCount++
+		} else if inDeg[n.ID] > 0 && outDeg[n.ID] == 0 && n.PointType != "STORAGE" && n.PointType != "PARK" && n.PointType != "CHARGE" {
+			deadEndCount++
+		}
+	}
+	if isolatedCount > 0 {
+		report.Warnings = append(report.Warnings, fmt.Sprintf("Có %d node cô lập (không có cạnh kết nối) trên các tầng đồ thị.", isolatedCount))
+	}
+	if deadEndCount > 0 {
+		report.Warnings = append(report.Warnings, fmt.Sprintf("Có %d node đường cụt (chỉ có đường vào, không có đường ra).", deadEndCount))
 	}
 
 	if report.Summary["unpaired"] > 0 {
@@ -418,7 +834,9 @@ type LayoutEdgeInput struct {
 	MaxVelocityMMS       *int            `json:"max_velocity_mms,omitempty"`
 	LimitWeightKG        *float64        `json:"limit_weight_kg,omitempty"`
 	RequiredCapabilities []string        `json:"required_capabilities,omitempty"`
+	ControlPoints        json.RawMessage `json:"control_points,omitempty" swaggertype:"object"`
 	Attributes           json.RawMessage `json:"attributes,omitempty" swaggertype:"object"`
+	IsEnabled            *bool           `json:"is_enabled,omitempty"`
 }
 
 type LayoutStationInput struct {
@@ -428,19 +846,33 @@ type LayoutStationInput struct {
 	CarryMode   string          `json:"carry_mode"`
 	Capacity    int             `json:"capacity"`
 	Attributes  json.RawMessage `json:"attributes,omitempty" swaggertype:"object"`
+	Status      string          `json:"status,omitempty"`
+}
+
+type LayoutAccessPointInput struct {
+	AccessNodeCode       string   `json:"access_node_code,omitempty"`
+	StationCode          string   `json:"station_code,omitempty"`
+	Operation            string   `json:"operation,omitempty"`
+	ApproachDir          int16    `json:"approach_dir,omitempty"`
+	DeviceClass          *string  `json:"device_class,omitempty"`
+	RequiredCapabilities []string `json:"required_capabilities,omitempty"`
+	Priority             int16    `json:"priority,omitempty"`
+	IsEnabled            *bool    `json:"is_enabled,omitempty"`
 }
 
 type LayoutBindingInput struct {
-	LocationCode    string              `json:"location_code" binding:"required"`
-	LocationType    domain.LocationType `json:"location_type" binding:"required"`
-	BindingType     domain.BindingType  `json:"binding_type" binding:"required"`
-	PhysicalSlotRef string              `json:"physical_slot_ref" binding:"required"`
-	AccessNodeCode  string              `json:"access_node_code,omitempty"`
-	StationCode     string              `json:"station_code,omitempty"`
-	LaneCode        *string             `json:"lane_code,omitempty"`
-	DepthIndex      int16               `json:"depth_index"`
-	DeviceAddress   json.RawMessage     `json:"device_address,omitempty" swaggertype:"object"`
-	MaxWeightKG     *float64            `json:"max_weight_kg,omitempty"`
+	LocationCode    string                   `json:"location_code" binding:"required"`
+	LocationType    domain.LocationType      `json:"location_type" binding:"required"`
+	BindingType     domain.BindingType       `json:"binding_type" binding:"required"`
+	PhysicalSlotRef string                   `json:"physical_slot_ref" binding:"required"`
+	AccessNodeCode  string                   `json:"access_node_code,omitempty"`
+	StationCode     string                   `json:"station_code,omitempty"`
+	AccessPoints    []LayoutAccessPointInput `json:"access_points,omitempty"`
+	LaneCode        *string                  `json:"lane_code,omitempty"`
+	DepthIndex      int16                    `json:"depth_index"`
+	DeviceAddress   json.RawMessage          `json:"device_address,omitempty" swaggertype:"object"`
+	MaxWeightKG     *float64                 `json:"max_weight_kg,omitempty"`
+	IsEnabled       *bool                    `json:"is_enabled,omitempty"`
 }
 
 type SaveSubMapLayoutInput struct {
@@ -464,25 +896,59 @@ func (s *Service) SaveSubMapLayout(ctx context.Context, subMapID uuid.UUID, in S
 	}
 
 	return s.txMgr.WithTx(ctx, func(txCtx context.Context) error {
-		// Replace floor contents cleanly in FK order
-		if err := s.repo.DeleteLocationBindingsBySubMap(txCtx, subMapID); err != nil {
+		// Load existing floor records so untouched nodes, stations (and their topology_links),
+		// and location_bindings (and their WMS catalog_id/external_location_id pairing) keep their UUIDs.
+		allNodes, err := s.repo.ListNodesByVersion(txCtx, sm.MapVersionID)
+		if err != nil {
 			return err
 		}
-		if err := s.repo.DeleteBindingAccessPointsBySubMap(txCtx, subMapID); err != nil {
-			return err
-		}
-		if err := s.repo.DeleteStationsBySubMap(txCtx, subMapID); err != nil {
-			return err
-		}
-		if err := s.repo.DeleteEdgesBySubMap(txCtx, subMapID); err != nil {
-			return err
-		}
-		if err := s.repo.DeleteNodesBySubMap(txCtx, subMapID); err != nil {
-			return err
+		existingNodesByCode := make(map[string]domain.Node)
+		for _, n := range allNodes {
+			if n.SubMapID == subMapID {
+				existingNodesByCode[n.Code] = n
+			}
 		}
 
+		allStations, err := s.repo.ListStationsByVersion(txCtx, sm.MapVersionID)
+		if err != nil {
+			return err
+		}
+		existingStationsByCode := make(map[string]domain.Station)
+		for _, st := range allStations {
+			if st.SubMapID != nil && *st.SubMapID == subMapID {
+				existingStationsByCode[st.Code] = st
+			}
+		}
+
+		allAPs, err := s.repo.ListBindingAccessPointsByVersion(txCtx, sm.MapVersionID)
+		if err != nil {
+			return err
+		}
+		bindingSubMapCounts := make(map[uuid.UUID]int)
+		bindingOnThisSubMap := make(map[uuid.UUID]bool)
+		for _, ap := range allAPs {
+			bindingSubMapCounts[ap.BindingID]++
+			if ap.SubMapID != nil && *ap.SubMapID == subMapID {
+				bindingOnThisSubMap[ap.BindingID] = true
+			}
+		}
+
+		allBindings, err := s.repo.ListLocationBindingsByVersion(txCtx, sm.MapVersionID)
+		if err != nil {
+			return err
+		}
+		existingSubMapBindingsByCode := make(map[string]domain.LocationBinding)
+		for _, b := range allBindings {
+			if bindingOnThisSubMap[b.ID] {
+				existingSubMapBindingsByCode[b.LocationCode] = b
+			}
+		}
+
+		// 1. Upsert nodes (preserves existing node UUIDs via ON CONFLICT (sub_map_id, code))
+		incomingNodeCodes := make(map[string]bool, len(in.Nodes))
 		nodeByCode := make(map[string]domain.Node, len(in.Nodes))
 		for _, n := range in.Nodes {
+			code := strings.TrimSpace(n.Code)
 			enabled := true
 			if n.IsEnabled != nil {
 				enabled = *n.IsEnabled
@@ -490,7 +956,7 @@ func (s *Service) SaveSubMapLayout(ctx context.Context, subMapID uuid.UUID, in S
 			saved, err := s.repo.UpsertNode(txCtx, domain.Node{
 				ID:                   uuid.New(),
 				SubMapID:             subMapID,
-				Code:                 strings.TrimSpace(n.Code),
+				Code:                 code,
 				X:                    n.X,
 				Y:                    n.Y,
 				Z:                    n.Z,
@@ -503,9 +969,14 @@ func (s *Service) SaveSubMapLayout(ctx context.Context, subMapID uuid.UUID, in S
 			if err != nil {
 				return err
 			}
+			incomingNodeCodes[saved.Code] = true
 			nodeByCode[saved.Code] = saved
 		}
 
+		// 2. Replace edges on this sub_map (no external FK references edges.id)
+		if err := s.repo.DeleteEdgesBySubMap(txCtx, subMapID); err != nil {
+			return err
+		}
 		for _, e := range in.Edges {
 			fromN, ok1 := nodeByCode[e.FromNodeCode]
 			toN, ok2 := nodeByCode[e.ToNodeCode]
@@ -529,6 +1000,10 @@ func (s *Service) SaveSubMapLayout(ctx context.Context, subMapID uuid.UUID, in S
 			if cost <= 0 {
 				cost = 100
 			}
+			edgeEnabled := true
+			if e.IsEnabled != nil {
+				edgeEnabled = *e.IsEnabled
+			}
 			if _, err := s.repo.UpsertEdge(txCtx, domain.Edge{
 				ID:                   uuid.New(),
 				SubMapID:             subMapID,
@@ -540,15 +1015,19 @@ func (s *Service) SaveSubMapLayout(ctx context.Context, subMapID uuid.UUID, in S
 				MaxVelocityMMS:       e.MaxVelocityMMS,
 				LimitWeightKG:        e.LimitWeightKG,
 				RequiredCapabilities: e.RequiredCapabilities,
+				ControlPoints:        e.ControlPoints,
 				Attributes:           e.Attributes,
-				IsEnabled:            true,
+				IsEnabled:            edgeEnabled,
 			}); err != nil {
 				return err
 			}
 		}
 
+		// 3. Upsert stations (preserves existing station UUIDs so topology_links stay intact!)
+		incomingStationCodes := make(map[string]bool, len(in.Stations))
 		stationByCode := make(map[string]domain.Station, len(in.Stations))
 		for _, st := range in.Stations {
+			code := strings.TrimSpace(st.Code)
 			var nodeIDPtr *uuid.UUID
 			if st.NodeCode != "" {
 				if n, ok := nodeByCode[st.NodeCode]; ok {
@@ -564,6 +1043,10 @@ func (s *Service) SaveSubMapLayout(ctx context.Context, subMapID uuid.UUID, in S
 			if capVal <= 0 {
 				capVal = 1
 			}
+			status := strings.TrimSpace(st.Status)
+			if status == "" {
+				status = "ACTIVE"
+			}
 			smID := subMapID
 			saved, err := s.repo.UpsertStation(txCtx, domain.Station{
 				ID:           uuid.New(),
@@ -572,23 +1055,46 @@ func (s *Service) SaveSubMapLayout(ctx context.Context, subMapID uuid.UUID, in S
 				MapVersionID: sm.MapVersionID,
 				SubMapID:     &smID,
 				NodeID:       nodeIDPtr,
-				Code:         strings.TrimSpace(st.Code),
+				Code:         code,
 				StationType:  st.StationType,
 				CarryMode:    carry,
 				Capacity:     capVal,
 				Attributes:   st.Attributes,
-				Status:       "ACTIVE",
+				Status:       status,
 			})
 			if err != nil {
 				return err
 			}
+			incomingStationCodes[saved.Code] = true
 			stationByCode[saved.Code] = saved
 		}
 
+		// 4. Replace binding access points on this sub_map, then remove stale bindings exclusive to this sub_map
+		if err := s.repo.DeleteBindingAccessPointsBySubMap(txCtx, subMapID); err != nil {
+			return err
+		}
+
+		incomingBindingCodes := make(map[string]bool, len(in.Bindings))
+		for _, b := range in.Bindings {
+			incomingBindingCodes[strings.TrimSpace(b.LocationCode)] = true
+		}
+		for code, oldB := range existingSubMapBindingsByCode {
+			if !incomingBindingCodes[code] && bindingSubMapCounts[oldB.ID] <= 1 {
+				if err := s.repo.DeleteLocationBindingByID(txCtx, oldB.ID); err != nil {
+					return err
+				}
+			}
+		}
+
+		// 5. Upsert location_bindings (preserves existing binding UUID + WMS catalog_id/external_location_id!)
 		for _, b := range in.Bindings {
 			depth := b.DepthIndex
 			if depth <= 0 {
 				depth = 1
+			}
+			bindingEnabled := true
+			if b.IsEnabled != nil {
+				bindingEnabled = *b.IsEnabled
 			}
 			savedB, err := s.repo.UpsertLocationBinding(txCtx, domain.LocationBinding{
 				ID:              uuid.New(),
@@ -603,41 +1109,84 @@ func (s *Service) SaveSubMapLayout(ctx context.Context, subMapID uuid.UUID, in S
 				DepthIndex:      depth,
 				DeviceAddress:   b.DeviceAddress,
 				MaxWeightKG:     b.MaxWeightKG,
-				IsEnabled:       true,
+				IsEnabled:       bindingEnabled,
 			})
 			if err != nil {
 				return err
 			}
 
-			var accessNodeID *uuid.UUID
-			if b.AccessNodeCode != "" {
-				if n, ok := nodeByCode[b.AccessNodeCode]; ok {
-					id := n.ID
-					accessNodeID = &id
-				}
+			apInputs := b.AccessPoints
+			if len(apInputs) == 0 {
+				apInputs = []LayoutAccessPointInput{{
+					AccessNodeCode: b.AccessNodeCode,
+					StationCode:    b.StationCode,
+					Operation:      "BOTH",
+					Priority:       1,
+				}}
 			}
-			var stationID *uuid.UUID
-			if b.StationCode != "" {
-				if st, ok := stationByCode[b.StationCode]; ok {
-					id := st.ID
-					stationID = &id
-				}
-			}
-			if accessNodeID == nil && stationID == nil {
-				return fmt.Errorf("%w: binding %s requires access_node_code or station_code", domain.ErrInvalidInput, b.LocationCode)
-			}
+
 			smID := subMapID
-			if _, err := s.repo.InsertBindingAccessPoint(txCtx, domain.BindingAccessPoint{
-				ID:           uuid.New(),
-				BindingID:    savedB.ID,
-				SubMapID:     &smID,
-				AccessNodeID: accessNodeID,
-				StationID:    stationID,
-				Operation:    "BOTH",
-				Priority:     1,
-				IsEnabled:    true,
-			}); err != nil {
-				return err
+			for idx, apIn := range apInputs {
+				var accessNodeID *uuid.UUID
+				if apIn.AccessNodeCode != "" {
+					if n, ok := nodeByCode[apIn.AccessNodeCode]; ok {
+						id := n.ID
+						accessNodeID = &id
+					}
+				}
+				var stationID *uuid.UUID
+				if apIn.StationCode != "" {
+					if st, ok := stationByCode[apIn.StationCode]; ok {
+						id := st.ID
+						stationID = &id
+					}
+				}
+				if accessNodeID == nil && stationID == nil {
+					return fmt.Errorf("%w: binding %s requires access_node_code or station_code", domain.ErrInvalidInput, b.LocationCode)
+				}
+				op := strings.TrimSpace(apIn.Operation)
+				if op == "" {
+					op = "BOTH"
+				}
+				prio := apIn.Priority
+				if prio <= 0 {
+					prio = int16(idx + 1)
+				}
+				apEnabled := true
+				if apIn.IsEnabled != nil {
+					apEnabled = *apIn.IsEnabled
+				}
+				if _, err := s.repo.InsertBindingAccessPoint(txCtx, domain.BindingAccessPoint{
+					ID:                   uuid.New(),
+					BindingID:            savedB.ID,
+					SubMapID:             &smID,
+					AccessNodeID:         accessNodeID,
+					StationID:            stationID,
+					Operation:            op,
+					ApproachDir:          apIn.ApproachDir,
+					DeviceClass:          apIn.DeviceClass,
+					RequiredCapabilities: apIn.RequiredCapabilities,
+					Priority:             prio,
+					IsEnabled:            apEnabled,
+				}); err != nil {
+					return err
+				}
+			}
+		}
+
+		// 6. Delete only removed stations and removed nodes on this sub_map
+		for code, oldSt := range existingStationsByCode {
+			if !incomingStationCodes[code] {
+				if err := s.repo.DeleteStationByID(txCtx, oldSt.ID); err != nil {
+					return err
+				}
+			}
+		}
+		for code, oldN := range existingNodesByCode {
+			if !incomingNodeCodes[code] {
+				if err := s.repo.DeleteNodeByID(txCtx, oldN.ID); err != nil {
+					return err
+				}
 			}
 		}
 
@@ -687,6 +1236,69 @@ func (s *Service) UpsertTopologyLink(ctx context.Context, versionID uuid.UUID, i
 
 func (s *Service) DeleteTopologyLink(ctx context.Context, linkID uuid.UUID) error {
 	return s.repo.DeleteTopologyLink(ctx, linkID)
+}
+
+// -----------------------------------------------------------------------------
+// TRAFFIC ZONES (Capacity limits, safety interlocks, exclusive/no-entry zones)
+// -----------------------------------------------------------------------------
+
+type UpsertTrafficZoneInput struct {
+	SubMapID   *uuid.UUID      `json:"sub_map_id,omitempty"`
+	Code       string          `json:"code" binding:"required"`
+	ZoneType   string          `json:"zone_type" binding:"required"`
+	MaxDevices int             `json:"max_devices"`
+	NodeCodes  []string        `json:"node_codes"`
+	Geometry   json.RawMessage `json:"geometry,omitempty" swaggertype:"object"`
+	IsLocked   bool            `json:"is_locked"`
+}
+
+func (s *Service) ListTrafficZones(ctx context.Context, versionID uuid.UUID) ([]domain.TrafficZone, error) {
+	return s.repo.ListTrafficZonesByVersion(ctx, versionID)
+}
+
+func (s *Service) UpsertTrafficZone(ctx context.Context, versionID uuid.UUID, in UpsertTrafficZoneInput) (domain.TrafficZone, error) {
+	mv, err := s.repo.GetMapVersionByID(ctx, versionID)
+	if err != nil {
+		return domain.TrafficZone{}, err
+	}
+	if mv.Status != domain.MapVersionDraft {
+		return domain.TrafficZone{}, fmt.Errorf("%w: only DRAFT map version can be modified", domain.ErrConflict)
+	}
+	code := strings.TrimSpace(in.Code)
+	zoneType := strings.TrimSpace(in.ZoneType)
+	if code == "" || zoneType == "" {
+		return domain.TrafficZone{}, fmt.Errorf("%w: traffic zone code and zone_type are required", domain.ErrInvalidInput)
+	}
+	maxDev := in.MaxDevices
+	if maxDev <= 0 {
+		maxDev = 1
+	}
+	return s.repo.UpsertTrafficZone(ctx, domain.TrafficZone{
+		ID:           uuid.New(),
+		MapVersionID: versionID,
+		SubMapID:     in.SubMapID,
+		Code:         code,
+		ZoneType:     zoneType,
+		MaxDevices:   maxDev,
+		NodeCodes:    in.NodeCodes,
+		Geometry:     in.Geometry,
+		IsLocked:     in.IsLocked,
+	})
+}
+
+func (s *Service) DeleteTrafficZone(ctx context.Context, zoneID uuid.UUID) error {
+	tz, err := s.repo.GetTrafficZoneByID(ctx, zoneID)
+	if err != nil {
+		return err
+	}
+	mv, err := s.repo.GetMapVersionByID(ctx, tz.MapVersionID)
+	if err != nil {
+		return err
+	}
+	if mv.Status != domain.MapVersionDraft {
+		return fmt.Errorf("%w: only DRAFT map version can be modified", domain.ErrConflict)
+	}
+	return s.repo.DeleteTrafficZone(ctx, zoneID)
 }
 
 // -----------------------------------------------------------------------------

@@ -154,16 +154,38 @@ func (s *Server) handleListMapVersions(c *gin.Context) {
 	response.OK(c, gin.H{"versions": versions})
 }
 
+type createDraftMapVersionRequest struct {
+	CloneFromVersionID *uuid.UUID `json:"clone_from_version_id,omitempty"`
+}
+
 // handleCreateDraftMapVersion godoc
-// @Summary      Create new DRAFT map version
+// @Summary      Create new DRAFT map version (optionally cloned from an existing version)
 // @Tags         Map · Versions
+// @Accept       json
 // @Produce      json
 // @Param        site_id path string true "Site UUID"
+// @Param        body body createDraftMapVersionRequest false "Optional clone source"
 // @Success      201 {object} response.Envelope
 // @Router       /sites/{site_id}/map-versions [post]
 func (s *Server) handleCreateDraftMapVersion(c *gin.Context) {
 	siteID, ok := parseUUIDParam(c, "site_id")
 	if !ok {
+		return
+	}
+	var req createDraftMapVersionRequest
+	if c.Request.ContentLength > 0 {
+		if err := c.ShouldBindJSON(&req); err != nil {
+			response.Error(c, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	if req.CloneFromVersionID != nil {
+		mv, err := s.mapSvc.CloneDraftMapVersion(c.Request.Context(), siteID, *req.CloneFromVersionID)
+		if err != nil {
+			response.DomainError(c, err)
+			return
+		}
+		response.Created(c, mv)
 		return
 	}
 	mv, err := s.mapSvc.CreateDraftMapVersion(c.Request.Context(), siteID)
@@ -377,6 +399,72 @@ func (s *Server) handleDeleteTopologyLink(c *gin.Context) {
 		return
 	}
 	if err := s.mapSvc.DeleteTopologyLink(c.Request.Context(), linkID); err != nil {
+		response.DomainError(c, err)
+		return
+	}
+	response.OK(c, gin.H{"deleted": true})
+}
+
+// handleListTrafficZones godoc
+// @Summary      List traffic zones in a map version
+// @Tags         Map · Traffic Zones
+// @Produce      json
+// @Param        version_id path string true "MapVersion UUID"
+// @Success      200 {object} response.Envelope
+// @Router       /map-versions/{version_id}/traffic-zones [get]
+func (s *Server) handleListTrafficZones(c *gin.Context) {
+	versionID, ok := parseUUIDParam(c, "version_id")
+	if !ok {
+		return
+	}
+	zones, err := s.mapSvc.ListTrafficZones(c.Request.Context(), versionID)
+	if err != nil {
+		response.DomainError(c, err)
+		return
+	}
+	response.OK(c, gin.H{"traffic_zones": zones})
+}
+
+// handleUpsertTrafficZone godoc
+// @Summary      Create or update traffic zone in DRAFT map version
+// @Tags         Map · Traffic Zones
+// @Accept       json
+// @Produce      json
+// @Param        version_id path string true "MapVersion UUID"
+// @Param        body body mapspace.UpsertTrafficZoneInput true "TrafficZone payload"
+// @Success      200 {object} response.Envelope
+// @Router       /map-versions/{version_id}/traffic-zones [post]
+func (s *Server) handleUpsertTrafficZone(c *gin.Context) {
+	versionID, ok := parseUUIDParam(c, "version_id")
+	if !ok {
+		return
+	}
+	var in mapspace.UpsertTrafficZoneInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		response.Error(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	tz, err := s.mapSvc.UpsertTrafficZone(c.Request.Context(), versionID, in)
+	if err != nil {
+		response.DomainError(c, err)
+		return
+	}
+	response.OK(c, tz)
+}
+
+// handleDeleteTrafficZone godoc
+// @Summary      Delete traffic zone from DRAFT map version
+// @Tags         Map · Traffic Zones
+// @Produce      json
+// @Param        zone_id path string true "TrafficZone UUID"
+// @Success      200 {object} response.Envelope
+// @Router       /traffic-zones/{zone_id} [delete]
+func (s *Server) handleDeleteTrafficZone(c *gin.Context) {
+	zoneID, ok := parseUUIDParam(c, "zone_id")
+	if !ok {
+		return
+	}
+	if err := s.mapSvc.DeleteTrafficZone(c.Request.Context(), zoneID); err != nil {
 		response.DomainError(c, err)
 		return
 	}

@@ -1,0 +1,82 @@
+import { Body, Controller, Get, Inject, Param, Put } from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
+import { Permissions } from '../../auth/decorators/permissions.decorator.js';
+import {
+  SaveTowerGridDto,
+  SaveTowerMapDto,
+  SaveTowerZonesDto,
+  TowerNodeConfigDto,
+  TowerPositionDto,
+} from './tower-map.dto.js';
+import { TowerMapRepository } from './tower-map.repository.js';
+
+@ApiTags('Warehouses')
+@ApiBearerAuth('access-token')
+@Controller('warehouse/:id/tower-map')
+export class TowerMapController {
+  constructor(@Inject(TowerMapRepository) private readonly map: TowerMapRepository) {}
+
+  @Get()
+  @Permissions('WAREHOUSE:READ')
+  @ApiOperation({
+    summary: 'Lấy cấu trúc bản đồ 2D hợp nhất của kho (lưới, tháp, node mặt sàn, khu vực)',
+  })
+  @ApiParam({ name: 'id', description: 'ID kho hàng' })
+  read(@Param('id') id: string) {
+    return this.map.read(id);
+  }
+
+  @Put('grid')
+  @Permissions('WAREHOUSE:UPDATE')
+  @ApiOperation({
+    summary: 'Cập nhật kích thước lưới bản đồ 2D (rows, columns, cell_size) và số lượng module',
+  })
+  @ApiParam({ name: 'id', description: 'ID kho hàng' })
+  grid(@Param('id') id: string, @Body() dto: SaveTowerGridDto) {
+    return this.map.saveGrid(id, dto);
+  }
+
+  @Put('layout')
+  @Permissions('WAREHOUSE:UPDATE')
+  @ApiOperation({ summary: 'Lưu bố cục các module / tháp và lưới tọa độ nodes trên bản đồ 2D' })
+  @ApiParam({ name: 'id', description: 'ID kho hàng' })
+  layout(@Param('id') id: string, @Body() dto: SaveTowerMapDto) {
+    return this.map.saveLayout(id, dto);
+  }
+
+  @Put('zones')
+  @Permissions('WAREHOUSE:UPDATE')
+  @ApiOperation({
+    summary: 'Lưu cấu hình khu vực (Zones - cả TOWER và FLOOR) và gán nodes vào khu vực',
+  })
+  @ApiParam({ name: 'id', description: 'ID kho hàng' })
+  zones(@Param('id') id: string, @Body() dto: SaveTowerZonesDto) {
+    return this.map.saveZones(id, dto);
+  }
+
+  @Put('nodes/:nodeId')
+  @Permissions('WAREHOUSE:UPDATE')
+  @ApiOperation({ summary: 'Cấu hình chi tiết một ô vị trí (Node): tên, QR, hướng di chuyển, tầng' })
+  @ApiParam({ name: 'id', description: 'ID kho hàng' })
+  @ApiParam({ name: 'nodeId', description: 'ID node cần cấu hình' })
+  node(
+    @Param('id') id: string,
+    @Param('nodeId') nodeId: string,
+    @Body() dto: TowerNodeConfigDto,
+  ) {
+    return this.map.configureNode(id, nodeId, dto);
+  }
+
+  @Put('positions/:locationId')
+  @Permissions('WAREHOUSE:UPDATE')
+  @ApiOperation({ summary: 'Cập nhật thông tin vị trí lưu trữ (Location): tên, QR, phía, tầng' })
+  @ApiParam({ name: 'id', description: 'ID kho hàng' })
+  @ApiParam({ name: 'locationId', description: 'ID vị trí lưu trữ (Location)' })
+  position(
+    @Param('id') id: string,
+    @Param('locationId') locationId: string,
+    @Body() dto: TowerPositionDto,
+  ) {
+    return this.map.updatePosition(id, locationId, dto);
+  }
+}

@@ -9,6 +9,8 @@ import (
 	"go.uber.org/zap"
 
 	_ "warehouse_wcs/docs/swagger"
+	"warehouse_wcs/internal/device"
+	"warehouse_wcs/internal/execution"
 	"warehouse_wcs/internal/integration/http/middleware"
 	"warehouse_wcs/internal/integration/http/response"
 	"warehouse_wcs/internal/mapspace"
@@ -20,16 +22,20 @@ type Options struct {
 }
 
 type Server struct {
-	mapSvc *mapspace.Service
-	log    *zap.Logger
-	opts   Options
+	mapSvc    *mapspace.Service
+	execSvc   *execution.Service
+	deviceSvc *device.Service
+	log       *zap.Logger
+	opts      Options
 }
 
-func NewServer(mapSvc *mapspace.Service, log *zap.Logger, opts Options) *Server {
+func NewServer(mapSvc *mapspace.Service, execSvc *execution.Service, deviceSvc *device.Service, log *zap.Logger, opts Options) *Server {
 	return &Server{
-		mapSvc: mapSvc,
-		log:    log,
-		opts:   opts,
+		mapSvc:    mapSvc,
+		execSvc:   execSvc,
+		deviceSvc: deviceSvc,
+		log:       log,
+		opts:      opts,
 	}
 }
 
@@ -81,8 +87,35 @@ func (s *Server) Routes() http.Handler {
 		v1.POST("/map-versions/:version_id/topology-links", s.handleUpsertTopologyLink)
 		v1.DELETE("/topology-links/:link_id", s.handleDeleteTopologyLink)
 
+		// Traffic Zones
+		v1.GET("/map-versions/:version_id/traffic-zones", s.handleListTrafficZones)
+		v1.POST("/map-versions/:version_id/traffic-zones", s.handleUpsertTrafficZone)
+		v1.DELETE("/traffic-zones/:zone_id", s.handleDeleteTrafficZone)
+
 		// Export Locations for WMS
 		v1.GET("/sites/:site_id/locations/export", s.handleExportLocations)
+
+		// Devices & Runtime
+		v1.GET("/sites/:site_id/devices", s.handleListDevices)
+		v1.GET("/sites/:site_id/devices/:device_id/state", s.handleQueryDeviceState)
+		v1.POST("/sites/:site_id/devices/:device_id/move", s.handleManualMoveDevice)
+		v1.POST("/sites/:site_id/devices", s.handleUpsertDevice)
+		v1.DELETE("/sites/:site_id/devices/:device_id", s.handleDeleteDevice)
+		v1.GET("/sites/:site_id/runtime", s.handleGetSiteRuntime)
+
+		// Execution Jobs & Simulator
+		v1.GET("/sites/:site_id/executions", s.handleListExecutions)
+		v1.POST("/sites/:site_id/executions", s.handleCreateExecution)
+		v1.GET("/executions/:execution_id", s.handleGetExecution)
+		v1.GET("/executions/:execution_id/events", s.handleListExecutionEvents)
+		v1.POST("/executions/:execution_id/cancel", s.handleCancelExecution)
+		v1.POST("/executions/:execution_id/steps/:step_id/retry", s.handleRetryExecutionStep)
+
+		// Workflows & Workflow Steps
+		v1.GET("/sites/:site_id/workflows", s.handleListWorkflows)
+		v1.POST("/sites/:site_id/workflows", s.handleUpsertWorkflow)
+		v1.POST("/sites/:site_id/workflows/seed-defaults", s.handleSeedDefaultWorkflows)
+		v1.DELETE("/sites/:site_id/workflows/:workflow_id", s.handleDeleteWorkflow)
 	}
 
 	return r

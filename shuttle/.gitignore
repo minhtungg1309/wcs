@@ -1,0 +1,13 @@
+
+# Local AI agent context/memory files (do not push)
+.ai/
+AGENTS.md
+PROJECT_MEMORY.md
+DECISIONS.md
+TASKS.md
+SYSTEM_MEMORY.md
+SYSTEM_DECISIONS.md
+SYSTEM_TASKS.md
+INTERFACES.md
+GLOSSARY.md
+AGENTMEMORY_SETUP.md

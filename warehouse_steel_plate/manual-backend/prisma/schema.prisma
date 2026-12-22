@@ -1,0 +1,784 @@
+// Prisma schema for Core WMS Monolith (PostgreSQL)
+// THACO Steel Plate WMS v9.2 - Tray Stock On Trays
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated/prisma-client"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==========================================
+// 1. AUTH & RBAC (FULL ENTERPRISE PERMISSIONS)
+// ==========================================
+
+model Account {
+  id         String   @id @default(uuid())
+  code       String   @unique @db.VarChar(50)
+  username   String   @unique
+  email      String   @unique
+  name       String?
+  password   String
+  avatar     String?
+  is_active  Boolean  @default(true) @map("is_active")
+  /// Set when an admin issues a temporary password; cleared by the user's own change.
+  must_change_password Boolean @default(false)
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+  created_by String?
+  is_deleted Boolean  @default(false)
+  updated_by String?
+
+  /// Sees every warehouse, including ones created later.
+  is_all_warehouses Boolean @default(false)
+
+  roles                  AccountRole[]
+  warehouses             AccountWarehouse[]
+  created_orders         Order[]               @relation("OrderCreator")
+  order_workflow_steps   OrderWorkflowStep[]
+  order_comments         OrderComment[]
+  workflow_step_settings WorkflowStepSetting[]
+
+  @@map("accounts")
+}
+
+model Role {
+  id          String   @id @default(uuid())
+  code        String   @unique @db.VarChar(50)
+  name        String
+  description String?
+  created_at  DateTime @default(now())
+  updated_at  DateTime @updatedAt
+  created_by  String?
+  updated_by  String?
+
+  accounts    AccountRole[]
+  permissions RolePermission[]
+
+  @@map("roles")
+}
+
+model AccountRole {
+  id         String   @id @default(uuid())
+  account_id String
+  role_id    String
+  created_at DateTime @default(now())
+  created_by String?
+
+  account Account @relation(fields: [account_id], references: [id])
+  role    Role    @relation(fields: [role_id], references: [id])
+
+  @@unique([account_id, role_id])
+  @@index([role_id])
+  @@map("account_roles")
+}
+
+/// Warehouses an account may work in. Its roles apply equally in each of them.
+model AccountWarehouse {
+  id           String   @id @default(uuid())
+  account_id   String
+  warehouse_id String
+  created_at   DateTime @default(now())
+  created_by   String?
+
+  account   Account   @relation(fields: [account_id], references: [id], onDelete: Cascade)
+  warehouse Warehouse @relation(fields: [warehouse_id], references: [id], onDelete: Cascade)
+
+  @@unique([account_id, warehouse_id])
+  @@index([warehouse_id])
+  @@map("account_warehouses")
+}
+
+model Resource {
+  id          String   @id @default(uuid())
+  name        String
+  code        String   @unique
+  description String?
+  created_at  DateTime @default(now())
+  updated_at  DateTime @updatedAt
+  created_by  String?
+  updated_by  String?
+
+  permissions Permission[]
+
+  @@map("resources")
+}
+
+model Action {
+  id         String   @id @default(uuid())
+  code       String   @unique
+  name       String
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+  created_by String?
+  updated_by String?
+
+  permissions Permission[]
+
+  @@map("actions")
+}
+
+model Permission {
+  id          String   @id @default(uuid())
+  code        String   @unique
+  resource_id String
+  action_id   String
+  created_at  DateTime @default(now())
+  updated_at  DateTime @updatedAt
+  created_by  String?
+  updated_by  String?
+
+  resource Resource @relation(fields: [resource_id], references: [id])
+  action   Action   @relation(fields: [action_id], references: [id])
+
+  role_permissions RolePermission[]
+  menu_permissions MenuPermission[]
+
+  @@unique([resource_id, action_id])
+  @@index([action_id])
+  @@map("permissions")
+}
+
+model RolePermission {
+  id            String   @id @default(uuid())
+  role_id       String
+  permission_id String
+  created_at    DateTime @default(now())
+  created_by    String?
+
+  role       Role       @relation(fields: [role_id], references: [id])
+  permission Permission @relation(fields: [permission_id], references: [id])
+
+  @@unique([role_id, permission_id])
+  @@index([permission_id])
+  @@map("role_permissions")
+}
+
+model Menu {
+  id           String   @id @default(uuid())
+  name         String
+  code         String   @unique
+  icon         String?
+  parent_id    String?
+  path         String?
+  level        Int?
+  order_number Int?
+  created_at   DateTime @default(now())
+  updated_at   DateTime @updatedAt
+  created_by   String?
+  updated_by   String?
+
+  parent   Menu?  @relation("MenuHierarchy", fields: [parent_id], references: [id])
+  children Menu[] @relation("MenuHierarchy")
+
+  permissions MenuPermission[]
+
+  @@map("menus")
+}
+
+model MenuPermission {
+  id            String   @id @default(uuid())
+  menu_id       String
+  permission_id String
+  created_at    DateTime @default(now())
+  created_by    String?
+
+  menu       Menu       @relation(fields: [menu_id], references: [id])
+  permission Permission @relation(fields: [permission_id], references: [id])
+
+  @@unique([menu_id, permission_id])
+  @@index([permission_id])
+  @@map("menu_permissions")
+}
+
+// ==========================================
+// 2. WAREHOUSE STRUCTURE (UNIFIED 2D GRID)
+// ==========================================
+
+model Warehouse {
+  id             String    @id @default(uuid())
+  code           String    @unique @db.VarChar(100)
+  name           String    @db.VarChar(255)
+  warehouse_type String    @default("MANUAL") @db.VarChar(32)    // MANUAL | AUTOMATED
+  number_tower   Int       @default(0) @db.SmallInt              // Chỉ đếm các Tower vật lý thực sự
+  total_position Int       @default(0) @db.Integer               // Tổng số Location đang hoạt động
+  is_deleted     Boolean   @default(false) @map("is_deleted")
+  created_at     DateTime? @default(now()) @map("created_at")
+  updated_at     DateTime? @updatedAt @map("updated_at")
+  created_by     String?   @map("created_by") @db.VarChar(255)
+  updated_by     String?   @map("updated_by") @db.VarChar(255)
+
+  elevation          WarehouseElevation?
+  towers             Tower[]
+  zones              Zone[]
+  nodes              Node[]
+  locations          Location[]
+  trays                  Tray[]
+  jobs                   Job[]
+  orders                 Order[]
+  workflow_step_settings WorkflowStepSetting[]
+  account_warehouses     AccountWarehouse[]
+
+  @@index([is_deleted])
+  @@map("warehouses")
+}
+
+/// Lưới 2D chung duy nhất cho toàn kho (Tower đứng từ dưới lên + Mặt sàn).
+model WarehouseElevation {
+  warehouse_id String    @id @map("warehouse_id")
+  warehouse    Warehouse @relation(fields: [warehouse_id], references: [id], onDelete: Cascade)
+  rows         Int       @db.Integer
+  columns      Int       @db.Integer
+  cell_size    Decimal   @default(1.0) @map("cell_size") @db.Decimal(5, 2)
+  created_at   DateTime? @default(now()) @map("created_at")
+  updated_at   DateTime? @updatedAt @map("updated_at")
+
+  @@map("warehouse_elevations")
+}
+
+/// Tháp kệ vật lý thực sự trong kho (M1, M2...). Không dùng để chứa mặt sàn.
+model Tower {
+  id              String    @id @default(uuid())
+  code            String    @db.VarChar(100)
+  name            String    @db.VarChar(255)
+  warehouse_id    String    @map("warehouse_id")
+  tower_order     Int?      @default(1) @db.Integer
+  status          String    @default("NEW") @db.VarChar(32)      // NEW | ACTIVE | INACTIVE
+  is_deleted      Boolean   @default(false) @map("is_deleted")
+  created_at      DateTime? @default(now()) @map("created_at")
+  updated_at      DateTime? @updatedAt @map("updated_at")
+  created_by      String?   @map("created_by") @db.VarChar(255)
+  updated_by      String?   @map("updated_by") @db.VarChar(255)
+  plc_ip_address  String?   @map("plc_ip_address") @db.VarChar(50)
+  max_capacity_kg Decimal?  @map("max_capacity_kg") @db.Decimal(12, 2)
+
+  warehouse Warehouse  @relation(fields: [warehouse_id], references: [id], onDelete: Cascade)
+  zones     Zone[]
+  nodes     Node[]
+  locations Location[]
+
+  @@unique([warehouse_id, id])
+  @@index([warehouse_id, is_deleted])
+  @@map("towers")
+}
+
+
+
+// ==========================================
+// 3. MAP, ZONES, NODES & LOCATIONS
+// ==========================================
+
+model Zone_type {
+  id         String    @id @default(uuid())
+  code       String    @unique @map("code") @db.VarChar(50)
+  name       String    @db.VarChar(255)
+  image      String?   @db.VarChar(100)
+  created_at DateTime? @default(now()) @map("created_at")
+  updated_at DateTime? @updatedAt @map("updated_at")
+  created_by String?   @map("created_by") @db.VarChar(255)
+  updated_by String?   @map("updated_by") @db.VarChar(255)
+
+  zones Zone[]
+
+  @@map("zone_types")
+}
+
+/// Khu vực chức năng trên lưới: TOWER (tower_id != null) hoặc FLOOR (tower_id = null).
+model Zone {
+  id           String    @id @default(uuid())
+  warehouse_id String    @map("warehouse_id") @db.VarChar(255)
+  zone_scope   String    @default("TOWER") @map("zone_scope") @db.VarChar(32) // TOWER | FLOOR
+  tower_id     String?   @map("tower_id") @db.VarChar(255)
+  zone_type_id String    @map("zone_type_id")
+  code         String    @db.VarChar(100)
+  name         String    @db.VarChar(255)
+  description  String?   @db.VarChar(255)
+  is_deleted   Boolean   @default(false) @map("is_deleted")
+  created_at   DateTime? @default(now()) @map("created_at")
+  updated_at   DateTime? @updatedAt @map("updated_at")
+  created_by   String?   @map("created_by") @db.VarChar(255)
+  updated_by   String?   @map("updated_by") @db.VarChar(255)
+
+  warehouse Warehouse  @relation(fields: [warehouse_id], references: [id], onDelete: Cascade)
+  tower     Tower?     @relation(fields: [tower_id], references: [id], onDelete: Cascade)
+  zone_type Zone_type  @relation(fields: [zone_type_id], references: [id])
+  locations Location[]
+  nodes     Node[]
+
+  @@index([warehouse_id, zone_scope, is_deleted])
+  @@index([tower_id, is_deleted])
+  @@map("zones")
+}
+
+model Direction_group {
+  id            String    @id @default(uuid())
+  code          String    @unique @map("code") @db.VarChar(100)
+  name          String    @db.VarChar(255)
+  neighbor_mask String?   @db.VarChar(255)
+  image         String?   @db.VarChar(255)
+  description   String?   @db.Text
+  created_at    DateTime? @default(now()) @map("created_at")
+  updated_at    DateTime? @updatedAt @map("updated_at")
+
+  nodes Node[]
+
+  @@map("direction_groups")
+}
+
+/// Ô tọa độ (x, y) trên lưới kho: TOWER (tower_id != null) hoặc FLOOR (tower_id = null).
+model Node {
+  id                 String    @id @default(uuid())
+  warehouse_id       String    @map("warehouse_id") @db.VarChar(255)
+  tower_id           String?   @map("tower_id") @db.VarChar(255)
+  node_type          String    @default("TOWER") @db.VarChar(32) @map("node_type") // TOWER | FLOOR
+  point_type         String?   @map("point_type") @db.VarChar(32) // STORAGE | LIFTER | HANDOFF | ROUTE | WAIT
+  zone_id            String?   @map("zone_id")
+  direction_group_id String?   @map("direction_group_id")
+  code               String    @db.VarChar(100)
+  name               String    @db.VarChar(255)
+  x                  Int       @db.Integer
+  y                  Int       @db.Integer
+  is_storage         Boolean   @default(false) @map("is_storage")
+  side_code          String?   @db.VarChar(32)
+  level_number       Int?      @db.Integer
+  qrcode             String?   @db.VarChar(255)
+  value              Json?     @db.JsonB
+  is_deleted         Boolean   @default(false) @map("is_deleted")
+  created_at         DateTime? @default(now()) @map("created_at")
+  updated_at         DateTime? @updatedAt @map("updated_at")
+  created_by         String?   @map("created_by") @db.VarChar(255)
+  updated_by         String?   @map("updated_by") @db.VarChar(255)
+
+  warehouse       Warehouse        @relation(fields: [warehouse_id], references: [id], onDelete: Cascade)
+  tower           Tower?           @relation(fields: [tower_id], references: [id], onDelete: Cascade)
+  zone            Zone?            @relation(fields: [zone_id], references: [id], onDelete: SetNull)
+  direction_group Direction_group? @relation(fields: [direction_group_id], references: [id], onDelete: SetNull)
+  location        Location?
+
+  @@index([warehouse_id, node_type, is_deleted])
+  @@index([tower_id, is_deleted])
+  @@index([zone_id])
+  @@index([code])
+  @@index([qrcode])
+  @@map("nodes")
+}
+
+/// Vị trí lưu trữ thực tế (1-1 với Node): TOWER (STORAGE) hoặc FLOOR (TEMPORARY).
+model Location {
+  id             String    @id @default(uuid())
+  warehouse_id   String    @map("warehouse_id") @db.VarChar(255)
+  location_scope String    @default("TOWER") @map("location_scope") @db.VarChar(32) // TOWER | FLOOR
+  tower_id       String?   @map("tower_id") @db.VarChar(255)
+  zone_id        String    @map("zone_id")
+  node_id        String    @unique @map("node_id")
+  code           String    @db.VarChar(100)
+  name           String?   @db.VarChar(255)
+  location_type  String    @default("STORAGE") @map("location_type") @db.VarChar(32) // STORAGE | TEMPORARY
+  side_code      String?   @db.VarChar(32)
+  level_number   Int?      @db.Integer
+  qrcode         String?   @db.VarChar(255)
+  status         Int       @default(1) @db.SmallInt
+  is_occupied    Boolean   @default(false) @map("is_occupied")
+  is_deleted     Boolean   @default(false) @map("is_deleted")
+  created_at     DateTime? @default(now()) @map("created_at")
+  updated_at     DateTime? @updatedAt @map("updated_at")
+  created_by     String?   @map("created_by") @db.VarChar(255)
+  updated_by     String?   @map("updated_by") @db.VarChar(255)
+
+  warehouse      Warehouse       @relation(fields: [warehouse_id], references: [id], onDelete: Cascade)
+  tower          Tower?          @relation(fields: [tower_id], references: [id], onDelete: Cascade)
+  zone           Zone            @relation(fields: [zone_id], references: [id], onDelete: Cascade)
+  node           Node            @relation(fields: [node_id], references: [id], onDelete: Cascade)
+  tray           Tray?           @relation("StorageLocation")
+  waiting_tray   Tray?           @relation("InboundHandoff")
+  from_movements Tray_movement[] @relation("MovementFromLocation")
+  to_movements   Tray_movement[] @relation("MovementToLocation")
+  from_jobs      Job[]           @relation("JobFromLocation")
+  to_jobs        Job[]           @relation("JobToLocation")
+
+  @@index([warehouse_id, location_scope, is_deleted, status, is_occupied])
+  @@index([tower_id, is_deleted])
+  @@index([zone_id])
+  @@index([code])
+  @@map("locations")
+}
+
+// ==========================================
+// 4. MATERIAL MASTER DATA (VẬT LIỆU -> VẬT TƯ -> QUY CÁCH ĐỘ DÀY)
+// ==========================================
+
+model Material_grade {
+  id          String    @id @default(uuid())
+  code        String    @unique @db.VarChar(80) // SAPH440 PO, SS400, SUS304, Q345B, Hardox...
+  name        String?   @db.VarChar(255)
+  description String?   @db.Text
+  is_deleted  Boolean   @default(false) @map("is_deleted")
+  created_at  DateTime? @default(now()) @map("created_at")
+  updated_at  DateTime? @updatedAt @map("updated_at")
+  created_by  String?   @map("created_by") @db.VarChar(255)
+  updated_by  String?   @map("updated_by") @db.VarChar(255)
+
+  materials Material[]
+
+  @@map("material_grades")
+}
+
+model Material {
+  id                    String    @id @default(uuid())
+  code                  String    @unique @db.VarChar(255) // Mã vật tư: VT-SS400-1500X3000
+  name                  String    @db.VarChar(255)
+  material_grade_id     String    @map("material_grade_id") @db.VarChar(255)
+  width_mm              Decimal   @map("width_mm") @db.Decimal(8, 2)
+  length_mm             Decimal   @map("length_mm") @db.Decimal(8, 2)
+  storage_duration_days Int?      @map("storage_duration_days")
+  is_frequently_used    Boolean   @default(false) @map("is_frequently_used")
+  description           String?   @db.Text
+  is_deleted            Boolean   @default(false) @map("is_deleted")
+  created_at            DateTime? @default(now()) @map("created_at")
+  updated_at            DateTime? @updatedAt @map("updated_at")
+  created_by            String?   @map("created_by") @db.VarChar(255)
+  updated_by            String?   @map("updated_by") @db.VarChar(255)
+
+  material_grade Material_grade           @relation(fields: [material_grade_id], references: [id])
+  specifications Material_specification[]
+
+  @@map("materials")
+}
+
+model Material_specification {
+  id                  String    @id @default(uuid())
+  material_id         String    @map("material_id") @db.VarChar(255)
+  thickness_mm        Decimal   @map("thickness_mm") @db.Decimal(8, 2)
+  weight_per_sheet_kg Decimal   @map("weight_per_sheet_kg") @db.Decimal(10, 3)
+  max_sheets_per_tray Int?
+  note                String?   @db.Text
+  is_deleted          Boolean   @default(false) @map("is_deleted")
+  created_at          DateTime? @default(now()) @map("created_at")
+  updated_at          DateTime? @updatedAt @map("updated_at")
+  created_by          String?   @map("created_by") @db.VarChar(255)
+  updated_by          String?   @map("updated_by") @db.VarChar(255)
+
+  material           Material                 @relation(fields: [material_id], references: [id])
+  trays              Tray[]
+  sheet_remnants     Sheet_remnant[]
+  stock_transactions Tray_stock_transaction[]
+  order_items        OrderItem[]
+
+  @@unique([material_id, thickness_mm], name: "uq_material_specifications_material_thickness")
+  @@map("material_specifications")
+}
+
+// ==========================================
+// 5. TRAYS & STOCK ON TRAYS
+// ==========================================
+
+model Tray_type {
+  id             String    @id @default(uuid())
+  code           String    @unique @db.VarChar(50) // STANDARD_1530
+  name           String    @db.VarChar(255)
+  width_mm       Decimal   @map("width_mm") @db.Decimal(8, 2)
+  length_mm      Decimal   @map("length_mm") @db.Decimal(8, 2)
+  tare_weight_kg Decimal   @default(450.00) @map("tare_weight_kg") @db.Decimal(10, 2)
+  max_payload_kg Decimal   @default(3000.00) @map("max_payload_kg") @db.Decimal(10, 2)
+  created_at     DateTime? @default(now()) @map("created_at")
+  updated_at     DateTime? @updatedAt @map("updated_at")
+
+  trays Tray[]
+
+  @@map("tray_types")
+}
+
+model Tray {
+  id                        String    @id @default(uuid())
+  tray_code                 String    @unique @map("tray_code") @db.VarChar(255)
+  tray_type_id              String    @map("tray_type_id") @db.VarChar(255)
+  warehouse_id              String    @map("warehouse_id") @db.VarChar(255)
+  location_id               String?   @unique @map("location_id") @db.VarChar(255)
+  handoff_location_id       String?   @unique @db.VarChar(255)
+  material_specification_id String    @map("material_specification_id") @db.VarChar(255)
+  status                    String    @default("IDLE") @db.VarChar(50) // IDLE, IN_TRANSIT, LOCKED
+  total_sheets              Int       @default(0) @map("total_sheets")
+  current_weight_kg         Decimal   @default(0.00) @map("current_weight_kg") @db.Decimal(10, 2)
+  is_deleted                Boolean   @default(false) @map("is_deleted")
+  created_at                DateTime? @default(now()) @map("created_at")
+  updated_at                DateTime? @updatedAt @map("updated_at")
+  created_by                String?   @map("created_by") @db.VarChar(255)
+  updated_by                String?   @map("updated_by") @db.VarChar(255)
+
+  tray_type              Tray_type              @relation(fields: [tray_type_id], references: [id])
+  warehouse              Warehouse              @relation(fields: [warehouse_id], references: [id])
+  location               Location?              @relation("StorageLocation", fields: [location_id], references: [id])
+  handoff_location       Location?              @relation("InboundHandoff", fields: [handoff_location_id], references: [id], onDelete: Restrict)
+  material_specification Material_specification @relation(fields: [material_specification_id], references: [id])
+
+  sheet_remnants     Sheet_remnant[]
+  tray_movements     Tray_movement[]
+  stock_transactions Tray_stock_transaction[]
+  jobs               Job[]
+  order_items        OrderItem[]
+
+  @@map("trays")
+}
+
+model Sheet_remnant {
+  id                        String    @id @default(uuid())
+  tray_id                   String    @map("tray_id") @db.VarChar(255)
+  material_specification_id String    @map("material_specification_id") @db.VarChar(255)
+  source_job_id             String?   @map("source_job_id") @db.VarChar(255)
+  remnant_code              String    @unique @map("remnant_code") @db.VarChar(255)
+  width_mm                  Decimal   @map("width_mm") @db.Decimal(8, 2)
+  length_mm                 Decimal   @map("length_mm") @db.Decimal(8, 2)
+  estimated_weight_kg       Decimal?  @map("estimated_weight_kg") @db.Decimal(10, 2)
+  dxf_file_url              String?   @map("dxf_file_url") @db.VarChar(255)
+  status                    String    @default("AVAILABLE") @db.VarChar(20) // AVAILABLE, SCRAPPED
+  created_at                DateTime? @default(now()) @map("created_at")
+  created_by                String?   @map("created_by") @db.VarChar(255)
+
+  tray                   Tray                   @relation(fields: [tray_id], references: [id])
+  material_specification Material_specification @relation(fields: [material_specification_id], references: [id])
+  source_job             Job?                   @relation(fields: [source_job_id], references: [id])
+
+  @@map("sheet_remnants")
+}
+
+model Tray_movement {
+  id               String    @id @default(uuid())
+  tray_id          String    @map("tray_id") @db.VarChar(255)
+  job_id           String?   @map("job_id") @db.VarChar(255)
+  from_location_id String?   @map("from_location_id") @db.VarChar(255)
+  to_location_id   String?   @map("to_location_id") @db.VarChar(255)
+  status           String    @default("PENDING") @db.VarChar(40) // PENDING, IN_TRANSIT, COMPLETED, FAILED
+  started_at       DateTime? @map("started_at")
+  completed_at     DateTime? @map("completed_at")
+  created_at       DateTime? @default(now()) @map("created_at")
+  note             String?   @db.Text
+
+  tray          Tray      @relation(fields: [tray_id], references: [id])
+  job           Job?      @relation(fields: [job_id], references: [id])
+  from_location Location? @relation("MovementFromLocation", fields: [from_location_id], references: [id])
+  to_location   Location? @relation("MovementToLocation", fields: [to_location_id], references: [id])
+
+  @@map("tray_movements")
+}
+
+model Tray_stock_transaction {
+  id                        String    @id @default(uuid())
+  tray_id                   String    @map("tray_id") @db.VarChar(255)
+  material_specification_id String    @map("material_specification_id") @db.VarChar(255)
+  txn_type                  String    @map("txn_type") @db.VarChar(20) // INBOUND, OUTBOUND, CUT_CONSUME, ADJUST, TRANSFER
+  delta_sheets              Int       @map("delta_sheets")
+  delta_weight_kg           Decimal   @map("delta_weight_kg") @db.Decimal(10, 2)
+  job_id                    String?   @map("job_id") @db.VarChar(255)
+  note                      String?   @db.Text
+  created_by                String?   @map("created_by") @db.VarChar(255)
+  created_at                DateTime? @default(now()) @map("created_at")
+  heat_number               String?   @map("heat_number") @db.VarChar(100)
+  bundle_code               String?   @map("bundle_code") @db.VarChar(100)
+  production_order_code     String?   @map("production_order_code") @db.VarChar(100)
+  manufacturing_date        DateTime? @map("manufacturing_date")
+  qr_payload                String?   @map("qr_payload") @db.Text
+
+  tray                   Tray                   @relation(fields: [tray_id], references: [id])
+  material_specification Material_specification @relation(fields: [material_specification_id], references: [id])
+  job                    Job?                   @relation(fields: [job_id], references: [id])
+
+  @@map("tray_stock_transactions")
+}
+
+// ==========================================
+// 6. ORDERS (PHIẾU NHẬP / XUẤT) & APPROVAL WORKFLOW
+// ==========================================
+
+model Order {
+  id              String    @id @default(uuid())
+  code            String    @unique @db.VarChar(100)
+  warehouse_id    String    @map("warehouse_id") @db.VarChar(255)
+  type            String    @db.VarChar(32) // INBOUND | OUTBOUND
+  outbound_type   String?   @map("outbound_type") @db.VarChar(32) // REQUEST_OUTBOUND | ORDER_OUTBOUND | SALE_OUTBOUND
+  approval_status String    @default("PENDING") @map("approval_status") @db.VarChar(32) // DRAFT | PENDING | IN_PROGRESS | APPROVED | REJECTED
+  status          String    @default("PENDING") @db.VarChar(32) // PENDING | IN_PROGRESS | COMPLETED | CANCELLED
+  description     String?   @db.Text
+  execute_by      Json?     @map("execute_by") @db.JsonB
+  is_deleted      Boolean   @default(false) @map("is_deleted")
+  created_at      DateTime  @default(now()) @map("created_at")
+  updated_at      DateTime  @updatedAt @map("updated_at")
+  created_by      String    @map("created_by") @db.VarChar(255)
+  updated_by      String?   @map("updated_by") @db.VarChar(255)
+
+  warehouse      Warehouse           @relation(fields: [warehouse_id], references: [id], onDelete: Restrict)
+  creator        Account             @relation("OrderCreator", fields: [created_by], references: [id])
+  items          OrderItem[]
+  workflow_steps OrderWorkflowStep[]
+  comments       OrderComment[]
+  attachments    OrderAttachment[]
+  jobs           Job[]
+
+  @@index([warehouse_id, type, is_deleted])
+  @@index([warehouse_id, approval_status, is_deleted])
+  @@index([created_by])
+  @@map("orders")
+}
+
+model OrderItem {
+  id                        String   @id @default(uuid())
+  order_id                  String   @map("order_id") @db.VarChar(255)
+  material_specification_id String   @map("material_specification_id") @db.VarChar(255)
+  tray_id                   String?  @map("tray_id") @db.VarChar(255)
+  quantity_sheets           Int      @map("quantity_sheets")
+  executed_sheets           Int      @default(0) @map("executed_sheets")
+  weight_kg                 Decimal? @map("weight_kg") @db.Decimal(10, 2)
+  heat_number               String?  @map("heat_number") @db.VarChar(100)
+  bundle_code               String?  @map("bundle_code") @db.VarChar(100)
+  production_order_code     String?  @map("production_order_code") @db.VarChar(100)
+  note                      String?  @db.Text
+  created_at                DateTime @default(now()) @map("created_at")
+
+  order                  Order                  @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  material_specification Material_specification @relation(fields: [material_specification_id], references: [id])
+  tray                   Tray?                  @relation(fields: [tray_id], references: [id])
+
+  @@index([order_id])
+  @@index([material_specification_id])
+  @@map("order_items")
+}
+
+model OrderWorkflowStep {
+  id          String    @id @default(uuid())
+  order_id    String    @map("order_id") @db.VarChar(255)
+  step_order  Int       @map("step_order")
+  account_id  String    @map("account_id") @db.VarChar(255)
+  status      Int       @default(0) @db.SmallInt // 0: PENDING, 1: APPROVED, 2: REJECTED
+  approved_at DateTime? @map("approved_at")
+  comment     String?   @db.Text
+  description String?   @db.VarChar(255)
+  created_at  DateTime  @default(now()) @map("created_at")
+  updated_at  DateTime  @updatedAt @map("updated_at")
+
+  order   Order   @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  account Account @relation(fields: [account_id], references: [id])
+
+  @@unique([order_id, step_order])
+  @@index([account_id, status])
+  @@map("order_workflow_steps")
+}
+
+model OrderComment {
+  id         String   @id @default(uuid())
+  order_id   String   @map("order_id") @db.VarChar(255)
+  account_id String   @map("account_id") @db.VarChar(255)
+  action     String   @default("COMMENT") @db.VarChar(20) // COMMENT | APPROVE | REJECT
+  content    String   @db.Text
+  created_at DateTime @default(now()) @map("created_at")
+
+  order   Order   @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  account Account @relation(fields: [account_id], references: [id])
+
+  @@index([order_id, created_at])
+  @@map("order_comments")
+}
+
+model OrderAttachment {
+  id           String   @id @default(uuid())
+  order_id     String   @map("order_id") @db.VarChar(255)
+  file_name    String   @map("file_name") @db.VarChar(255)
+  file_path    String   @map("file_path") @db.Text
+  mime_type    String?  @map("mime_type") @db.VarChar(255)
+  file_size    Int?     @map("file_size")
+  order_number Int?     @default(1) @map("order_number")
+  created_at   DateTime @default(now()) @map("created_at")
+
+  order Order @relation(fields: [order_id], references: [id], onDelete: Cascade)
+
+  @@index([order_id])
+  @@map("order_attachments")
+}
+
+model WorkflowStepSetting {
+  id           String   @id @default(uuid())
+  warehouse_id String?  @map("warehouse_id") @db.VarChar(255)
+  order_type   String?  @map("order_type") @db.VarChar(32) // INBOUND | OUTBOUND | null (chung)
+  step_order   Int      @map("step_order")
+  account_id   String   @map("account_id") @db.VarChar(255)
+  description  String?  @db.VarChar(255)
+  created_at   DateTime @default(now()) @map("created_at")
+  updated_at   DateTime @updatedAt @map("updated_at")
+  created_by   String?  @map("created_by") @db.VarChar(255)
+  updated_by   String?  @map("updated_by") @db.VarChar(255)
+
+  warehouse Warehouse? @relation(fields: [warehouse_id], references: [id], onDelete: Cascade)
+  account   Account    @relation(fields: [account_id], references: [id])
+
+  @@index([warehouse_id, order_type, step_order])
+  @@map("workflow_step_settings")
+}
+
+// ==========================================
+// 7. JOBS & NOTIFICATIONS
+// ==========================================
+
+model Job {
+  id               String    @id @default(uuid())
+  code             String    @unique @db.VarChar(255)
+  job_type         String    @db.VarChar(50) // INBOUND, OUTBOUND, TRANSFER, COUNT
+  status           String    @default("PENDING") @db.VarChar(50) // PENDING, RUNNING, COMPLETED, FAILED, CANCELLED
+  outbound_steps   Json?     @db.JsonB
+  outbound_batch_id String?
+  outbound_batch_position Int?
+  warehouse_id     String    @map("warehouse_id")
+  order_id         String?   @map("order_id") @db.VarChar(255)
+  tray_id          String?   @map("tray_id") @db.VarChar(255)
+  from_location_id String?   @map("from_location_id")
+  to_location_id   String?   @map("to_location_id")
+  finished_at      DateTime? @map("finished_at")
+  created_at       DateTime  @default(now()) @map("created_at")
+  updated_at       DateTime  @updatedAt @map("updated_at")
+  created_by       String?   @map("created_by") @db.VarChar(255)
+  updated_by       String?   @map("updated_by") @db.VarChar(255)
+
+  warehouse          Warehouse                @relation(fields: [warehouse_id], references: [id], onDelete: Restrict)
+  order              Order?                   @relation(fields: [order_id], references: [id], onDelete: SetNull)
+  tray               Tray?                    @relation(fields: [tray_id], references: [id])
+  from_location      Location?                @relation("JobFromLocation", fields: [from_location_id], references: [id])
+  to_location        Location?                @relation("JobToLocation", fields: [to_location_id], references: [id])
+  sheet_remnants     Sheet_remnant[]
+  tray_movements     Tray_movement[]
+  stock_transactions Tray_stock_transaction[]
+
+  @@index([warehouse_id, job_type, created_at])
+  @@index([warehouse_id, status])
+  @@index([order_id])
+  @@unique([outbound_batch_id, outbound_batch_position])
+  @@map("jobs")
+}
+
+model Notification {
+  id           String    @id @default(uuid())
+  user_id      String    @map("user_id") @db.VarChar(255)
+  warehouse_id String?   @map("warehouse_id") @db.VarChar(255)
+  title        String    @db.VarChar(255)
+  content      String    @db.Text
+  type         String    @default("INFO") @db.VarChar(50) // SUCCESS, WARNING, ERROR, INFO
+  category     String?   @default("GENERAL") @db.VarChar(50)
+  ref_type     String?   @map("ref_type") @db.VarChar(50)
+  ref_id       String?   @map("ref_id") @db.VarChar(255)
+  ref_code     String?   @map("ref_code") @db.VarChar(255)
+  is_read      Boolean   @default(false) @map("is_read")
+  created_at   DateTime? @default(now()) @map("created_at")
+  updated_at   DateTime? @updatedAt @map("updated_at")
+
+  @@index([user_id, is_read])
+  @@index([warehouse_id])
+  @@index([created_at])
+  @@map("notifications")
+}
+
+model RevokedToken {
+  hash      String   @id
+  expiresAt DateTime @db.Timestamptz
+
+  @@index([expiresAt])
+  @@map("revoked_tokens")
+}

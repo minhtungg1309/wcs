@@ -41,6 +41,7 @@ type MapRepository interface {
 	// Nodes & Edges
 	UpsertNode(ctx context.Context, n domain.Node) (domain.Node, error)
 	ListNodesByVersion(ctx context.Context, mapVersionID uuid.UUID) ([]domain.Node, error)
+	DeleteNodeByID(ctx context.Context, id uuid.UUID) error
 	DeleteNodesBySubMap(ctx context.Context, subMapID uuid.UUID) error
 	UpsertEdge(ctx context.Context, e domain.Edge) (domain.Edge, error)
 	ListEdgesByVersion(ctx context.Context, mapVersionID uuid.UUID) ([]domain.Edge, error)
@@ -49,15 +50,20 @@ type MapRepository interface {
 	// Stations, Topology Links & Traffic Zones
 	UpsertStation(ctx context.Context, st domain.Station) (domain.Station, error)
 	ListStationsByVersion(ctx context.Context, mapVersionID uuid.UUID) ([]domain.Station, error)
+	DeleteStationByID(ctx context.Context, id uuid.UUID) error
 	DeleteStationsBySubMap(ctx context.Context, subMapID uuid.UUID) error
 	UpsertTopologyLink(ctx context.Context, link domain.TopologyLink) (domain.TopologyLink, error)
 	ListTopologyLinksByVersion(ctx context.Context, mapVersionID uuid.UUID) ([]domain.TopologyLink, error)
 	DeleteTopologyLink(ctx context.Context, id uuid.UUID) error
+	UpsertTrafficZone(ctx context.Context, tz domain.TrafficZone) (domain.TrafficZone, error)
+	GetTrafficZoneByID(ctx context.Context, id uuid.UUID) (domain.TrafficZone, error)
 	ListTrafficZonesByVersion(ctx context.Context, mapVersionID uuid.UUID) ([]domain.TrafficZone, error)
+	DeleteTrafficZone(ctx context.Context, id uuid.UUID) error
 
 	// Location Bindings & Access Points
 	UpsertLocationBinding(ctx context.Context, b domain.LocationBinding) (domain.LocationBinding, error)
 	ListLocationBindingsByVersion(ctx context.Context, mapVersionID uuid.UUID) ([]domain.LocationBinding, error)
+	DeleteLocationBindingByID(ctx context.Context, id uuid.UUID) error
 	DeleteLocationBindingsBySubMap(ctx context.Context, subMapID uuid.UUID) error
 	InsertBindingAccessPoint(ctx context.Context, ap domain.BindingAccessPoint) (domain.BindingAccessPoint, error)
 	ListBindingAccessPointsByVersion(ctx context.Context, mapVersionID uuid.UUID) ([]domain.BindingAccessPoint, error)

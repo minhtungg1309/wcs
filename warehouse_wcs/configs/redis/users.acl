@@ -1,0 +1,3 @@
+user default on nopass ~* &* +@all
+user gateway_state_writer on nopass ~gw:state:* &gw:state:updates -@all +hello +ping +client|setinfo +client|setname +select +set +publish
+user wcs_state_reader on nopass &gw:state:updates -@all +hello +ping +client|setinfo +client|setname +select +subscribe +unsubscribe (+get +mget +ttl +pttl ~gw:state:*) (+get +mget +set +setnx +del +expire +pexpire +ttl +pttl +hget +hset +hgetall +hdel +sadd +srem +smembers ~wcs:lease:* ~wcs:map:* ~wcs:traffic:*)

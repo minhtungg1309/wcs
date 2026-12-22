@@ -8,6 +8,7 @@ import {
   normalizeMapVersion,
   normalizeSubMap,
   normalizeTopologyLink,
+  normalizeTrafficZone,
   normalizeSnapshot,
 } from '@/lib/wcsFetch';
 import type {
@@ -16,6 +17,7 @@ import type {
   WcsMapVersion,
   WcsSubMap,
   WcsTopologyLink,
+  WcsTrafficZone,
   WcsMapSnapshot,
   WcsValidationReport,
   WcsExportLocationsResult,
@@ -24,6 +26,15 @@ import type {
   WcsUpsertSubMapInput,
   WcsSaveSubMapLayoutInput,
   WcsUpsertTopologyLinkInput,
+  WcsUpsertTrafficZoneInput,
+  WcsSiteRuntimeSnapshot,
+  WcsCreateExecutionInput,
+  WcsExecutionDetail,
+  WcsExecutionJob,
+  WcsDeviceWithRuntime,
+  WcsUpsertDeviceInput,
+  WcsWorkflowWithSteps,
+  WcsUpsertWorkflowInput,
 } from '@/types/wcs';
 
 export type ActionResult<T> = { ok: true; data: T } | { ok: false; error: string; data?: any };
@@ -124,9 +135,17 @@ export async function listWcsMapVersions(siteId: string): Promise<ActionResult<W
   }
 }
 
-export async function createWcsDraftMapVersion(siteId: string): Promise<ActionResult<WcsMapVersion>> {
+export async function createWcsDraftMapVersion(
+  siteId: string,
+  cloneFromVersionId?: string,
+): Promise<ActionResult<WcsMapVersion>> {
   try {
-    const res = await wcsFetch<any>(`/sites/${siteId}/map-versions`, { method: 'POST' });
+    const res = await wcsFetch<any>(`/sites/${siteId}/map-versions`, {
+      method: 'POST',
+      ...(cloneFromVersionId
+        ? { body: JSON.stringify({ clone_from_version_id: cloneFromVersionId }) }
+        : {}),
+    });
     return { ok: true, data: normalizeMapVersion(res) };
   } catch (err: any) {
     return { ok: false, error: err?.message || 'Không thể tạo phiên bản bản đồ nháp.' };
@@ -269,6 +288,55 @@ export async function deleteWcsTopologyLink(
 }
 
 // ==========================================
+// 5B. TRAFFIC ZONES (Capacity, Interlock, Exclusive, No-Entry)
+// ==========================================
+
+export async function listWcsTrafficZones(
+  versionId: string,
+): Promise<ActionResult<WcsTrafficZone[]>> {
+  try {
+    const res = await wcsFetch<{ traffic_zones?: any[] }>(
+      `/map-versions/${versionId}/traffic-zones`,
+      { method: 'GET' },
+    );
+    const list = Array.isArray(res?.traffic_zones)
+      ? res.traffic_zones.map(normalizeTrafficZone)
+      : [];
+    return { ok: true, data: list };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Không thể tải danh sách vùng giao thông.' };
+  }
+}
+
+export async function upsertWcsTrafficZone(
+  versionId: string,
+  input: WcsUpsertTrafficZoneInput,
+): Promise<ActionResult<WcsTrafficZone>> {
+  try {
+    const res = await wcsFetch<any>(`/map-versions/${versionId}/traffic-zones`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    return { ok: true, data: normalizeTrafficZone(res) };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Không thể lưu vùng giao thông.' };
+  }
+}
+
+export async function deleteWcsTrafficZone(
+  zoneId: string,
+): Promise<ActionResult<{ deleted: boolean }>> {
+  try {
+    const res = await wcsFetch<{ deleted: boolean }>(`/traffic-zones/${zoneId}`, {
+      method: 'DELETE',
+    });
+    return { ok: true, data: res || { deleted: true } };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Không thể xóa vùng giao thông.' };
+  }
+}
+
+// ==========================================
 // 6. EXPORT LOCATIONS FOR WMS
 // ==========================================
 
@@ -284,5 +352,216 @@ export async function exportWcsLocations(
     return { ok: true, data: res };
   } catch (err: any) {
     return { ok: false, error: err?.message || 'Không thể xuất danh mục vị trí cho WMS.' };
+  }
+}
+
+// ==========================================
+// 7. RUNTIME & EXECUTION SIMULATOR
+// ==========================================
+
+export async function getWcsSiteRuntime(
+  siteId: string,
+): Promise<ActionResult<WcsSiteRuntimeSnapshot>> {
+  try {
+    const res = await wcsFetch<WcsSiteRuntimeSnapshot>(`/sites/${siteId}/runtime`, {
+      method: 'GET',
+    });
+    return { ok: true, data: res };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Không thể tải trạng thái runtime WCS.' };
+  }
+}
+
+export async function createWcsExecution(
+  siteId: string,
+  input: WcsCreateExecutionInput,
+): Promise<ActionResult<WcsExecutionDetail>> {
+  try {
+    const res = await wcsFetch<WcsExecutionDetail>(`/sites/${siteId}/executions`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    return { ok: true, data: res };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Không thể tạo lệnh thực thi WCS.' };
+  }
+}
+
+export async function getWcsExecutionDetail(
+  executionId: string,
+): Promise<ActionResult<WcsExecutionDetail>> {
+  try {
+    const res = await wcsFetch<WcsExecutionDetail>(`/executions/${executionId}`, {
+      method: 'GET',
+    });
+    return { ok: true, data: res };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Không thể tải chi tiết lệnh thực thi.' };
+  }
+}
+
+export async function cancelWcsExecution(
+  executionId: string,
+): Promise<ActionResult<WcsExecutionJob>> {
+  try {
+    const res = await wcsFetch<WcsExecutionJob>(`/executions/${executionId}/cancel`, {
+      method: 'POST',
+    });
+    return { ok: true, data: res };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Không thể hủy lệnh thực thi.' };
+  }
+}
+
+// ==========================================
+// 8. DEVICES MANAGEMENT
+// ==========================================
+
+export async function listWcsDevices(
+  siteId: string,
+): Promise<ActionResult<WcsDeviceWithRuntime[]>> {
+  try {
+    const res = await wcsFetch<{ devices?: WcsDeviceWithRuntime[] }>(`/sites/${siteId}/devices`, {
+      method: 'GET',
+    });
+    return { ok: true, data: Array.isArray(res?.devices) ? res.devices : [] };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Không thể tải danh sách thiết bị WCS.' };
+  }
+}
+
+export async function upsertWcsDevice(
+  siteId: string,
+  input: WcsUpsertDeviceInput,
+): Promise<ActionResult<WcsDeviceWithRuntime>> {
+  try {
+    const res = await wcsFetch<WcsDeviceWithRuntime>(`/sites/${siteId}/devices`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    return { ok: true, data: res };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Không thể lưu thiết bị WCS.' };
+  }
+}
+
+export async function deleteWcsDevice(
+  siteId: string,
+  deviceId: string,
+): Promise<ActionResult<{ deleted: boolean }>> {
+  try {
+    const res = await wcsFetch<{ deleted: boolean }>(`/sites/${siteId}/devices/${deviceId}`, {
+      method: 'DELETE',
+    });
+    return { ok: true, data: res || { deleted: true } };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Không thể xóa thiết bị WCS.' };
+  }
+}
+
+export async function queryWcsDeviceState(
+  siteId: string,
+  deviceId: string,
+): Promise<ActionResult<any>> {
+  try {
+    const res = await wcsFetch<any>(`/sites/${siteId}/devices/${deviceId}/state`, {
+      method: 'GET',
+    });
+    return { ok: true, data: res };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Không thể truy vấn trạng thái thiết bị từ Gateway.' };
+  }
+}
+
+export async function manualMoveWcsDevice(
+  siteId: string,
+  deviceId: string,
+  input: { map_version_id?: string; target_node_id?: string; target_node_code?: string },
+): Promise<ActionResult<{ command_id: string; device_sn: string; target_node_code: string; path_nodes: number; status: string }>> {
+  try {
+    const res = await wcsFetch<any>(`/sites/${siteId}/devices/${deviceId}/move`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    return { ok: true, data: res };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Không thể gửi lệnh di chuyển thủ công tới thiết bị.' };
+  }
+}
+
+// ==========================================
+// 9. WORKFLOWS & EXECUTION STEPS
+// ==========================================
+
+export async function listWcsWorkflows(
+  siteId: string,
+): Promise<ActionResult<WcsWorkflowWithSteps[]>> {
+  try {
+    const res = await wcsFetch<{ workflows?: WcsWorkflowWithSteps[] }>(
+      `/sites/${siteId}/workflows`,
+      { method: 'GET' },
+    );
+    return { ok: true, data: Array.isArray(res?.workflows) ? res.workflows : [] };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Không thể tải danh sách kịch bản workflow.' };
+  }
+}
+
+export async function upsertWcsWorkflow(
+  siteId: string,
+  input: WcsUpsertWorkflowInput,
+): Promise<ActionResult<WcsWorkflowWithSteps>> {
+  try {
+    const res = await wcsFetch<WcsWorkflowWithSteps>(`/sites/${siteId}/workflows`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    return { ok: true, data: res };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Không thể lưu kịch bản workflow.' };
+  }
+}
+
+export async function seedWcsDefaultWorkflows(
+  siteId: string,
+): Promise<ActionResult<WcsWorkflowWithSteps[]>> {
+  try {
+    const res = await wcsFetch<{ workflows?: WcsWorkflowWithSteps[] }>(
+      `/sites/${siteId}/workflows/seed-defaults`,
+      { method: 'POST' },
+    );
+    return { ok: true, data: Array.isArray(res?.workflows) ? res.workflows : [] };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Không thể khởi tạo kịch bản mẫu.' };
+  }
+}
+
+export async function deleteWcsWorkflow(
+  siteId: string,
+  workflowId: string,
+): Promise<ActionResult<{ deleted: boolean }>> {
+  try {
+    const res = await wcsFetch<{ deleted: boolean }>(
+      `/sites/${siteId}/workflows/${workflowId}`,
+      { method: 'DELETE' },
+    );
+    return { ok: true, data: res || { deleted: true } };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Không thể xóa kịch bản workflow.' };
+  }
+}
+
+export async function retryWcsExecutionStep(
+  executionId: string,
+  stepId: string,
+): Promise<ActionResult<WcsExecutionDetail>> {
+  try {
+    const res = await wcsFetch<WcsExecutionDetail>(
+      `/executions/${executionId}/steps/${stepId}/retry`,
+      { method: 'POST' },
+    );
+    return { ok: true, data: res };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Không thể thử lại bước thực thi.' };
   }
 }

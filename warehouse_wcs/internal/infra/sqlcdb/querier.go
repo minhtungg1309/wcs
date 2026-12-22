@@ -17,13 +17,17 @@ type Querier interface {
 	CreateMapVersion(ctx context.Context, arg CreateMapVersionParams) (WcsMapVersion, error)
 	DeleteBindingAccessPointsBySubMap(ctx context.Context, subMapID uuid.NullUUID) error
 	DeleteEdgesBySubMap(ctx context.Context, subMapID uuid.UUID) error
+	DeleteLocationBindingByID(ctx context.Context, id uuid.UUID) error
 	DeleteLocationBindingsBySubMap(ctx context.Context, subMapID uuid.NullUUID) error
+	DeleteNodeByID(ctx context.Context, id uuid.UUID) error
 	DeleteNodesBySubMap(ctx context.Context, subMapID uuid.UUID) error
 	DeleteOperationalArea(ctx context.Context, arg DeleteOperationalAreaParams) error
 	DeleteSite(ctx context.Context, id uuid.UUID) error
+	DeleteStationByID(ctx context.Context, id uuid.UUID) error
 	DeleteStationsBySubMap(ctx context.Context, subMapID uuid.NullUUID) error
 	DeleteSubMap(ctx context.Context, id uuid.UUID) error
 	DeleteTopologyLink(ctx context.Context, id uuid.UUID) error
+	DeleteTrafficZone(ctx context.Context, id uuid.UUID) error
 	GetMapVersionByID(ctx context.Context, id uuid.UUID) (WcsMapVersion, error)
 	GetMaxMapRevision(ctx context.Context, siteID uuid.UUID) (int64, error)
 	GetOperationalAreaByID(ctx context.Context, id uuid.UUID) (WcsOperationalArea, error)
@@ -31,6 +35,7 @@ type Querier interface {
 	GetSiteByCode(ctx context.Context, siteCode string) (WcsSite, error)
 	GetSiteByID(ctx context.Context, id uuid.UUID) (WcsSite, error)
 	GetSubMapByID(ctx context.Context, id uuid.UUID) (WcsSubMap, error)
+	GetTrafficZoneByID(ctx context.Context, id uuid.UUID) (WcsTrafficZone, error)
 	InsertBindingAccessPoint(ctx context.Context, arg InsertBindingAccessPointParams) (WcsBindingAccessPoint, error)
 	ListBindingAccessPointsByVersion(ctx context.Context, mapVersionID uuid.UUID) ([]WcsBindingAccessPoint, error)
 	ListEdgesByVersion(ctx context.Context, mapVersionID uuid.UUID) ([]WcsEdge, error)
@@ -76,6 +81,7 @@ type Querier interface {
 	// -----------------------------------------------------------------------------
 	UpsertSubMap(ctx context.Context, arg UpsertSubMapParams) (WcsSubMap, error)
 	UpsertTopologyLink(ctx context.Context, arg UpsertTopologyLinkParams) (WcsTopologyLink, error)
+	UpsertTrafficZone(ctx context.Context, arg UpsertTrafficZoneParams) (WcsTrafficZone, error)
 }
 
 var _ Querier = (*Queries)(nil)

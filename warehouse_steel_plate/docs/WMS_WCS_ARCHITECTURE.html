@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Kiến trúc phân tầng WMS – WCS – Điều khiển – Thiết bị | Kho Thép Tấm THACO</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:       #f5f5f5;
+      --color-paper-2:     #ececec;
+      --color-ink:         #2d3142;
+      --color-muted:       #4f5d75;
+      --color-soft:        #5a6580;
+      --color-rule:        rgba(45, 49, 66, 0.12);
+      --color-rule-solid:  #bfc0c0;
+      --color-accent:      #bf4520;
+      --color-accent-tint: rgba(191, 69, 32, 0.08);
+      --color-link:        #2e5aa8;
+      --font-sans:         'Geist', 'Segoe UI', system-ui, sans-serif;
+      --font-serif:        'Instrument Serif', 'Noto Serif', Georgia, serif;
+      --font-mono:         'Geist Mono', ui-monospace, SFMono-Regular, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      padding: 3rem 2rem 4rem;
+    }
+
+    .frame {
+      max-width: 1120px;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 3rem;
+    }
+
+    .doc-header {
+      border-bottom: 1px solid var(--color-rule);
+      padding-bottom: 1.5rem;
+    }
+
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      font-weight: 500;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.75rem, 2.5vw + 0.8rem, 2.35rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 0.65rem;
+    }
+
+    .subtitle {
+      font-size: 0.95rem;
+      line-height: 1.55;
+      color: var(--color-muted);
+      max-width: 78ch;
+    }
+
+    .section-block {
+      display: flex;
+      flex-direction: column;
+      gap: 0.9rem;
+    }
+
+    .section-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 0.5rem 1.5rem;
+    }
+
+    h2 {
+      font-family: var(--font-serif);
+      font-size: 1.55rem;
+      font-weight: 400;
+      letter-spacing: -0.015em;
+      color: var(--color-ink);
+    }
+
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 1rem;
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      color: var(--color-soft);
+    }
+
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+    }
+
+    .swatch {
+      width: 18px;
+      height: 2px;
+      display: inline-block;
+      vertical-align: middle;
+    }
+
+    .swatch.solid-link   { background: var(--color-link); }
+    .swatch.solid-accent { background: var(--color-accent); }
+    .swatch.dashed-muted { border-top: 1.5px dashed var(--color-muted); height: 0; }
+    .swatch.box-accent   { width: 12px; height: 12px; border-radius: 3px; background: var(--color-accent-tint); border: 1.2px solid var(--color-accent); }
+
+    .diagram-container {
+      width: 100%;
+      overflow-x: auto;
+      border: 1px solid var(--color-rule);
+      border-radius: 10px;
+      background: var(--color-paper);
+    }
+
+    svg {
+      width: 100%;
+      min-width: 960px;
+      display: block;
+    }
+
+    .notes-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 1rem;
+      padding-top: 0.5rem;
+    }
+
+    .note-card {
+      background: #ffffff;
+      border: 1px solid var(--color-rule);
+      border-radius: 8px;
+      padding: 1rem 1.1rem;
+    }
+
+    .note-card .tag {
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      font-weight: 600;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--color-accent);
+      margin-bottom: 0.35rem;
+    }
+
+    .note-card h3 {
+      font-size: 0.94rem;
+      font-weight: 600;
+      color: var(--color-ink);
+      margin-bottom: 0.35rem;
+    }
+
+    .note-card p {
+      font-size: 0.84rem;
+      line-height: 1.5;
+      color: var(--color-muted);
+    }
+
+    .note-card code {
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      background: var(--color-paper-2);
+      padding: 0.08rem 0.32rem;
+      border-radius: 3px;
+      color: var(--color-ink);
+    }
+
+    @media print {
+      body { padding: 1rem; }
+      .diagram-container { overflow-x: visible; border: none; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <header class="doc-header">
+      <p class="eyebrow">Architecture · Diagram Design · THACO Steel Plate WMS</p>
+      <h1>Kiến trúc phân tầng WMS – WCS – Điều khiển – Thiết bị</h1>
+      <p class="subtitle">
+        Phân định ranh giới giữa tầng Quản lý (WMS), Điều phối (WCS), Điều khiển (RCS / Tower PLC) và Thiết bị vật lý,
+        đồng thời làm rõ vai trò của <strong>zone_type</strong>, <strong>zone</strong>, <strong>node</strong>,
+        <strong>direction</strong> và <strong>location</strong> để mở rộng từ kho thủ công lên tự động hóa không phải viết lại nghiệp vụ.
+      </p>
+    </header>
+
+    <!-- =========================================================
+         DIAGRAM 1: 4-TIER LAYERED ARCHITECTURE & CONTROL BOUNDARY
+         ========================================================= -->
+    <section class="section-block">
+      <div class="section-head">
+        <h2>1. Phân tầng hệ thống &amp; luồng lệnh – sự kiện</h2>
+        <div class="legend">
+          <span class="legend-item"><span class="swatch box-accent"></span>Điểm chuyển giao trọng tâm</span>
+          <span class="legend-item"><span class="swatch solid-link"></span>Lệnh nghiệp vụ / Đồng bộ Map</span>
+          <span class="legend-item"><span class="swatch solid-accent"></span>Mission điều phối thiết bị</span>
+          <span class="legend-item"><span class="swatch dashed-muted"></span>Sự kiện phản hồi / Cảm biến</span>
+        </div>
+      </div>
+
+      <div class="diagram-container">
+        <svg viewBox="0 0 1040 650" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="wms-wcs-arch-title wms-wcs-arch-desc">
+          <title id="wms-wcs-arch-title">Kiến trúc 4 tầng WMS - WCS - RCS/PLC - Thiết bị</title>
+          <desc id="wms-wcs-arch-desc">Sơ đồ phân tầng kiến trúc kho thông minh thép tấm từ tầng quản lý WMS xuống điều phối WCS, điều khiển RCS và PLC tháp tới thiết bị AMR và Lifter.</desc>
+          <defs>
+            <marker id="arrow-muted" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+              <polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/>
+            </marker>
+            <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+              <polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/>
+            </marker>
+            <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+              <polygon points="0 0, 8 3, 0 6" fill="#bf4520"/>
+            </marker>
+            <pattern id="dots-1" width="22" height="22" patternUnits="userSpaceOnUse">
+              <circle cx="1" cy="1" r="0.9" fill="rgba(45,49,66,0.10)"/>
+            </pattern>
+          </defs>
+
+          <!-- Paper background -->
+          <rect width="1040" height="650" fill="#f5f5f5"/>
+          <rect width="1040" height="650" fill="url(#dots-1)" opacity="0.5"/>
+
+          <!-- ==================== ZONES (Z-ORDER 1) ==================== -->
+          <!-- Zone 1: Tầng 1 - Quản lý (WMS) -->
+          <rect x="28" y="24" width="984" height="148" rx="8" fill="rgba(45,49,66,0.025)" stroke="rgba(45,49,66,0.12)" stroke-width="0.9"/>
+          <rect x="44" y="18" width="248" height="14" rx="2" fill="#f5f5f5"/>
+          <text x="168" y="28" fill="#5a6580" font-size="8.5" font-family="'Geist Mono', monospace" font-weight="600" text-anchor="middle" letter-spacing="0.12em">TẦNG 1 · QUẢN LÝ (WMS · HIỆN TẠI)</text>
+
+          <!-- Zone 2: Tầng 2 - Điều phối (WCS) -->
+          <rect x="28" y="206" width="984" height="128" rx="8" fill="rgba(191,69,32,0.025)" stroke="rgba(191,69,32,0.20)" stroke-width="0.9" stroke-dasharray="5,4"/>
+          <rect x="44" y="200" width="286" height="14" rx="2" fill="#f5f5f5"/>
+          <text x="187" y="210" fill="#bf4520" font-size="8.5" font-family="'Geist Mono', monospace" font-weight="600" text-anchor="middle" letter-spacing="0.12em">TẦNG 2 · ĐIỀU PHỐI (WCS · ORCHESTRATOR)</text>
+
+          <!-- Zone 3: Tầng 3 & 4 - Điều khiển & Thiết bị -->
+          <rect x="28" y="368" width="984" height="256" rx="8" fill="rgba(45,49,66,0.025)" stroke="rgba(45,49,66,0.12)" stroke-width="0.9"/>
+          <rect x="44" y="362" width="322" height="14" rx="2" fill="#f5f5f5"/>
+          <text x="205" y="372" fill="#5a6580" font-size="8.5" font-family="'Geist Mono', monospace" font-weight="600" text-anchor="middle" letter-spacing="0.12em">TẦNG 3 &amp; 4 · ĐIỀU KHIỂN (RCS/PLC) &amp; THIẾT BỊ</text>
+
+          <!-- ==================== ARROWS (Z-ORDER 2) ==================== -->
+
+          <!-- MES -> WMS Core (horizontal) -->
+          <line x1="210" y1="100" x2="256" y2="100" stroke="#2e5aa8" stroke-width="1.3" marker-end="url(#arrow-link)"/>
+          <rect x="215" y="79" width="38" height="15" rx="2" fill="#f5f5f5"/>
+          <text x="234" y="90" fill="#2e5aa8" font-size="8.5" font-family="'Geist Mono', monospace" text-anchor="middle">LSX/QR</text>
+
+          <!-- WMS Core -> Map Master (horizontal read Location/Zone) -->
+          <line x1="600" y1="100" x2="660" y2="100" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#arrow-muted)"/>
+          <rect x="605" y="79" width="52" height="15" rx="2" fill="#f5f5f5"/>
+          <text x="631" y="90" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">Location</text>
+
+          <!-- WMS Core -> Execution Adapter / WCS (downward command) -->
+          <line x1="395" y1="152" x2="395" y2="232" stroke="#2e5aa8" stroke-width="1.5" marker-end="url(#arrow-link)"/>
+          <rect x="304" y="177" width="182" height="16" rx="3" fill="#f5f5f5"/>
+          <text x="395" y="188" fill="#2e5aa8" font-size="9" font-family="'Geist Mono', monospace" font-weight="500" text-anchor="middle">Job Command (Loc A → Loc B)</text>
+
+          <!-- WCS -> WMS Core (upward dashed event feedback) -->
+          <line x1="485" y1="232" x2="485" y2="152" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#arrow-muted)"/>
+          <rect x="492" y="177" width="170" height="16" rx="3" fill="#f5f5f5"/>
+          <text x="577" y="188" fill="#4f5d75" font-size="8.5" font-family="'Geist Mono', monospace" text-anchor="middle">AT_PORT · COMPLETED · ALARM</text>
+
+          <!-- Map Master -> WCS (orthogonal L-path publish map_version) -->
+          <path d="M 825,152 V 264 Q 825,272 817,272 H 680" fill="none" stroke="#2e5aa8" stroke-width="1.3" marker-end="url(#arrow-link)"/>
+          <rect x="742" y="177" width="166" height="16" rx="3" fill="#f5f5f5"/>
+          <text x="825" y="188" fill="#2e5aa8" font-size="8.5" font-family="'Geist Mono', monospace" text-anchor="middle">Publish Graph (Node+Dir)</text>
+
+          <!-- WCS -> Manual UI Adapter (left horizontal) -->
+          <line x1="258" y1="272" x2="210" y2="272" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#arrow-muted)"/>
+          <rect x="213" y="251" width="44" height="15" rx="2" fill="#f5f5f5"/>
+          <text x="235" y="262" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">Manual</text>
+
+          <!-- WCS -> RCS (AMR Fleet) orthogonal elbow left+down -->
+          <path d="M 380,312 V 342 Q 380,350 372,350 H 278 Q 270,350 270,358 V 392" fill="none" stroke="#bf4520" stroke-width="1.5" marker-end="url(#arrow-accent)"/>
+          <rect x="166" y="341" width="160" height="16" rx="3" fill="#f5f5f5"/>
+          <text x="246" y="352" fill="#bf4520" font-size="8.5" font-family="'Geist Mono', monospace" font-weight="500" text-anchor="middle">AMR Mission (Node + Dir)</text>
+
+          <!-- WCS -> Tower PLC orthogonal elbow right+down -->
+          <path d="M 555,312 V 342 Q 555,350 563,350 H 752 Q 760,350 760,358 V 392" fill="none" stroke="#bf4520" stroke-width="1.5" marker-end="url(#arrow-accent)"/>
+          <rect x="650" y="341" width="212" height="16" rx="3" fill="#f5f5f5"/>
+          <text x="756" y="352" fill="#bf4520" font-size="8.5" font-family="'Geist Mono', monospace" font-weight="500" text-anchor="middle">PLC Cmd (Tower·Level·Side·Depth)</text>
+
+          <!-- RCS <-> AMR Devices -->
+          <line x1="250" y1="474" x2="250" y2="520" stroke="#2d3142" stroke-width="1.3" marker-end="url(#arrow-muted)"/>
+          <line x1="290" y1="520" x2="290" y2="474" stroke="#4f5d75" stroke-width="1.1" stroke-dasharray="4,3" marker-end="url(#arrow-muted)"/>
+          <rect x="298" y="489" width="110" height="15" rx="2" fill="#f5f5f5"/>
+          <text x="353" y="499" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">QR sàn · Pin · Vị trí</text>
+
+          <!-- Tower PLC <-> Tower Devices -->
+          <line x1="740" y1="474" x2="740" y2="520" stroke="#2d3142" stroke-width="1.3" marker-end="url(#arrow-muted)"/>
+          <line x1="780" y1="520" x2="780" y2="474" stroke="#4f5d75" stroke-width="1.1" stroke-dasharray="4,3" marker-end="url(#arrow-muted)"/>
+          <rect x="788" y="489" width="126" height="15" rx="2" fill="#f5f5f5"/>
+          <text x="851" y="499" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">IO · Sensor cổng/Buffer</text>
+
+          <!-- ==================== NODES (Z-ORDER 3) ==================== -->
+
+          <!-- Tier 1, Node 1: MES / ERP -->
+          <rect x="52" y="54" width="158" height="94" rx="6" fill="#ffffff" stroke="#bfc0c0" stroke-width="1.1"/>
+          <text x="131" y="79" fill="#2d3142" font-size="12.5" font-weight="600" text-anchor="middle">MES / Kế hoạch SX</text>
+          <text x="131" y="99" fill="#4f5d75" font-size="10.5" text-anchor="middle">Kanban LSX · Heat No</text>
+          <text x="131" y="116" fill="#4f5d75" font-size="10.5" text-anchor="middle">Mã bó · Tiêu chuẩn</text>
+          <text x="131" y="135" fill="#5a6580" font-size="8.5" font-family="'Geist Mono', monospace" text-anchor="middle">EXTERNAL UPSTREAM</text>
+
+          <!-- Tier 1, Node 2: WMS Core -->
+          <rect x="258" y="48" width="342" height="104" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1.5"/>
+          <text x="429" y="73" fill="#2d3142" font-size="13.5" font-weight="600" text-anchor="middle">WMS Core (Tầng Quản lý Kho)</text>
+          <text x="429" y="94" fill="#4f5d75" font-size="11" text-anchor="middle">Phiếu duyệt Nhập/Xuất/Nhập lại · Khay &amp; QR 10 trường</text>
+          <text x="429" y="112" fill="#4f5d75" font-size="11" text-anchor="middle">Thuật toán xếp ô (Ô 1/Ô 2) · Sổ tồn · Job nghiệp vụ</text>
+          <rect x="319" y="123" width="220" height="19" rx="4" fill="#ececec"/>
+          <text x="429" y="136" fill="#2d3142" font-size="9" font-family="'Geist Mono', monospace" font-weight="600" text-anchor="middle">CHỈ LÀM VIỆC VỚI: Location · Zone</text>
+
+          <!-- Tier 1, Node 3: Map Master -->
+          <rect x="662" y="48" width="326" height="104" rx="6" fill="rgba(191,69,32,0.06)" stroke="#bf4520" stroke-width="1.3"/>
+          <text x="825" y="73" fill="#2d3142" font-size="13" font-weight="600" text-anchor="middle">Map Master (Nguồn chuẩn Bản đồ 2D/3D)</text>
+          <text x="825" y="94" fill="#4f5d75" font-size="11" text-anchor="middle">zone_type → zone → node (+ direction) → location</text>
+          <text x="825" y="112" fill="#4f5d75" font-size="11" text-anchor="middle">Ánh xạ 1-1: Location.code ↔ Node.qrcode / PLC addr</text>
+          <rect x="723" y="123" width="204" height="19" rx="4" fill="rgba(191,69,32,0.12)"/>
+          <text x="825" y="136" fill="#bf4520" font-size="9" font-family="'Geist Mono', monospace" font-weight="600" text-anchor="middle">SINGLE SOURCE OF TRUTH</text>
+
+          <!-- Tier 2, Node 1: Manual Adapter -->
+          <rect x="52" y="232" width="158" height="80" rx="6" fill="#ffffff" stroke="#bfc0c0" stroke-width="1.1" stroke-dasharray="4,3"/>
+          <text x="131" y="256" fill="#2d3142" font-size="12" font-weight="600" text-anchor="middle">Manual Adapter</text>
+          <text x="131" y="275" fill="#4f5d75" font-size="10.5" text-anchor="middle">Xác nhận tay trên UI</text>
+          <text x="131" y="294" fill="#5a6580" font-size="8.5" font-family="'Geist Mono', monospace" text-anchor="middle">GIAI ĐOẠN 1 (HIỆN TẠI)</text>
+
+          <!-- Tier 2, Node 2: WCS Orchestrator (FOCAL ACCENT) -->
+          <rect x="258" y="232" width="420" height="80" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1.7"/>
+          <text x="468" y="255" fill="#2d3142" font-size="13.5" font-weight="600" text-anchor="middle">WCS Orchestrator (Tầng Điều phối)</text>
+          <text x="468" y="274" fill="#4f5d75" font-size="11" text-anchor="middle">Tách Job → Mission AMR &amp; Tower · Hàng đợi ưu tiên theo đơn</text>
+          <text x="468" y="293" fill="#bf4520" font-size="9.5" font-family="'Geist Mono', monospace" font-weight="600" text-anchor="middle">Khóa cổng HANDOFF / BUFFER · Dùng Node + Direction + Location</text>
+
+          <!-- Tier 3, Left: RCS (AMR Control) -->
+          <rect x="86" y="394" width="368" height="80" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1.3"/>
+          <text x="270" y="418" fill="#2d3142" font-size="13" font-weight="600" text-anchor="middle">RCS — Hệ thống điều khiển đội AMR</text>
+          <text x="270" y="438" fill="#4f5d75" font-size="11" text-anchor="middle">Tìm đường trên đồ thị mặt sàn (Node + Direction)</text>
+          <text x="270" y="456" fill="#5a6580" font-size="9.5" font-family="'Geist Mono', monospace" text-anchor="middle">Tránh va chạm · Quản lý pin · Trạm sạc CHARGING</text>
+
+          <!-- Tier 3, Right: Tower PLC Controller -->
+          <rect x="576" y="394" width="368" height="80" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1.3"/>
+          <text x="760" y="418" fill="#2d3142" font-size="13" font-weight="600" text-anchor="middle">Tower PLC — Điều khiển Kho Tháp</text>
+          <text x="760" y="438" fill="#4f5d75" font-size="11" text-anchor="middle">Chạy theo tọa độ cơ khí (tower · level · side · depth 1/2)</text>
+          <text x="760" y="456" fill="#5a6580" font-size="9.5" font-family="'Geist Mono', monospace" text-anchor="middle">Cơ cấu móc kéo Ô 1/Ô 2 · Kệ Buffer · An toàn liên động</text>
+
+          <!-- Tier 4, Left: Field Devices AMR -->
+          <rect x="86" y="522" width="368" height="78" rx="6" fill="#ececec" stroke="#bfc0c0" stroke-width="1.1"/>
+          <text x="270" y="546" fill="#2d3142" font-size="12.5" font-weight="600" text-anchor="middle">Thiết bị mặt sàn: AMR 5T · Cầu trục · Đầu đọc QR</text>
+          <text x="270" y="566" fill="#4f5d75" font-size="10.5" text-anchor="middle">Vận chuyển Buffer đầu ra ↔ Cổng Tháp ↔ Khu sản xuất</text>
+          <text x="270" y="584" fill="#5a6580" font-size="8.5" font-family="'Geist Mono', monospace" text-anchor="middle">TẦNG 4 · FIELD FLOOR DEVICES</text>
+
+          <!-- Tier 4, Right: Field Devices Tower -->
+          <rect x="576" y="522" width="368" height="78" rx="6" fill="#ececec" stroke="#bfc0c0" stroke-width="1.1"/>
+          <text x="760" y="546" fill="#2d3142" font-size="12.5" font-weight="600" text-anchor="middle">Thiết bị Kho Tháp: Lifter/Stacker · Sensor cổng</text>
+          <text x="760" y="566" fill="#4f5d75" font-size="10.5" text-anchor="middle">Cảm biến hiện diện khay tại HANDOFF, BUFFER, Ô 1/Ô 2</text>
+          <text x="760" y="584" fill="#5a6580" font-size="8.5" font-family="'Geist Mono', monospace" text-anchor="middle">TẦNG 4 · FIELD TOWER HARDWARE</text>
+        </svg>
+      </div>
+    </section>
+
+    <!-- =========================================================
+         DIAGRAM 2: DATA MODEL OWNERSHIP & BINH CO PHYSICAL FLOW
+         ========================================================= -->
+    <section class="section-block">
+      <div class="section-head">
+        <h2>2. Phân vai thực thể bản đồ &amp; Luồng vật lý KCN Bình Cơ</h2>
+        <div class="legend">
+          <span class="legend-item"><span class="swatch solid-link"></span>Luồng nhập / xuất qua tháp</span>
+          <span class="legend-item"><span class="swatch solid-accent"></span>Luồng đưa thẳng ra sản xuất (AMR)</span>
+          <span class="legend-item"><span class="swatch dashed-muted"></span>Nhập lại kho (thép dùng chưa hết)</span>
+        </div>
+      </div>
+
+      <div class="diagram-container">
+        <svg viewBox="0 0 1040 420" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="wms-flow-title wms-flow-desc">
+          <title id="wms-flow-title">Luồng vận hành KCN Bình Cơ và phân vai dữ liệu bản đồ</title>
+          <desc id="wms-flow-desc">Sơ đồ luồng vật lý từ đầu ra dây chuyền qua khu Buffer, cổng chung HANDOFF, kho tháp lưu trữ đến khu sản xuất, kèm ánh xạ quyền sở hữu Location, Zone, Node và Direction.</desc>
+          <defs>
+            <marker id="f-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+              <polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/>
+            </marker>
+            <marker id="f-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+              <polygon points="0 0, 8 3, 0 6" fill="#bf4520"/>
+            </marker>
+            <marker id="f-arrow-muted" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+              <polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/>
+            </marker>
+          </defs>
+
+          <rect width="1040" height="420" fill="#f5f5f5"/>
+
+          <!-- ==================== ZONES (Z-ORDER 1) ==================== -->
+          <!-- Floor AMR Zone -->
+          <rect x="28" y="26" width="540" height="222" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.12)" stroke-width="0.9"/>
+          <rect x="44" y="20" width="276" height="14" rx="2" fill="#f5f5f5"/>
+          <text x="182" y="30" fill="#5a6580" font-size="8.5" font-family="'Geist Mono', monospace" font-weight="600" text-anchor="middle" letter-spacing="0.11em">MẶT SÀN (FLOOR · AMR + NODE + DIRECTION)</text>
+
+          <!-- Tower Zone -->
+          <rect x="600" y="26" width="412" height="222" rx="8" fill="rgba(191,69,32,0.025)" stroke="rgba(191,69,32,0.22)" stroke-width="0.9"/>
+          <rect x="616" y="20" width="290" height="14" rx="2" fill="#f5f5f5"/>
+          <text x="761" y="30" fill="#bf4520" font-size="8.5" font-family="'Geist Mono', monospace" font-weight="600" text-anchor="middle" letter-spacing="0.11em">KHO THÁP (TOWER · LIFTER/STACKER + PLC)</text>
+
+          <!-- Bottom Data Ownership Strip -->
+          <rect x="28" y="274" width="984" height="122" rx="8" fill="#ffffff" stroke="rgba(45,49,66,0.12)" stroke-width="0.9"/>
+          <rect x="44" y="268" width="330" height="14" rx="2" fill="#f5f5f5"/>
+          <text x="209" y="278" fill="#5a6580" font-size="8.5" font-family="'Geist Mono', monospace" font-weight="600" text-anchor="middle" letter-spacing="0.11em">PHÂN VAI DỮ LIỆU: ZONE_TYPE · ZONE · NODE · DIRECTION · LOCATION</text>
+
+          <!-- ==================== ARROWS (Z-ORDER 2) ==================== -->
+
+          <!-- Line Output -> Buffer Floor -->
+          <line x1="196" y1="100" x2="254" y2="100" stroke="#2e5aa8" stroke-width="1.4" marker-end="url(#f-arrow-link)"/>
+          <rect x="202" y="79" width="46" height="15" rx="2" fill="#f5f5f5"/>
+          <text x="225" y="90" fill="#2e5aa8" font-size="8.5" font-family="'Geist Mono', monospace" text-anchor="middle">Cầu trục</text>
+
+          <!-- Buffer Floor -> Handoff Port (Inbound via AMR) -->
+          <line x1="418" y1="100" x2="622" y2="100" stroke="#2e5aa8" stroke-width="1.5" marker-end="url(#f-arrow-link)"/>
+          <rect x="470" y="79" width="102" height="15" rx="2" fill="#f5f5f5"/>
+          <text x="521" y="90" fill="#2e5aa8" font-size="8.5" font-family="'Geist Mono', monospace" font-weight="500" text-anchor="middle">1. Nhập (AMR)</text>
+
+          <!-- Handoff Port -> Storage Slots (Lifter/Stacker) -->
+          <line x1="784" y1="100" x2="834" y2="100" stroke="#2e5aa8" stroke-width="1.5" marker-end="url(#f-arrow-link)"/>
+
+          <!-- Storage Slots -> Handoff Port (Outbound return along y=126) -->
+          <line x1="834" y1="126" x2="784" y2="126" stroke="#2e5aa8" stroke-width="1.4" marker-end="url(#f-arrow-link)"/>
+
+          <!-- Handoff Port -> Production Area (Outbound via AMR, elbow down+left) -->
+          <path d="M 703,144 V 192 Q 703,200 695,200 H 544" fill="none" stroke="#2e5aa8" stroke-width="1.5" marker-end="url(#f-arrow-link)"/>
+          <rect x="564" y="182" width="118" height="15" rx="2" fill="#f5f5f5"/>
+          <text x="623" y="193" fill="#2e5aa8" font-size="8.5" font-family="'Geist Mono', monospace" font-weight="500" text-anchor="middle">2. Xuất kho (AMR)</text>
+
+          <!-- Buffer Floor -> Production Area (Direct bypass #3, elbow down+right) -->
+          <path d="M 336,144 V 192 Q 336,200 344,200 H 386" fill="none" stroke="#bf4520" stroke-width="1.5" marker-end="url(#f-arrow-accent)"/>
+          <rect x="200" y="182" width="132" height="15" rx="2" fill="#f5f5f5"/>
+          <text x="266" y="193" fill="#bf4520" font-size="8.5" font-family="'Geist Mono', monospace" font-weight="500" text-anchor="middle">3. Đưa thẳng (AMR)</text>
+
+          <!-- Production Area -> Handoff Port (Return Inbound #4 dashed) -->
+          <path d="M 465,166 V 144 Q 465,136 473,136 H 622" fill="none" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#f-arrow-muted)"/>
+          <rect x="478" y="120" width="128" height="15" rx="2" fill="#f5f5f5"/>
+          <text x="542" y="131" fill="#4f5d75" font-size="8.2" font-family="'Geist Mono', monospace" text-anchor="middle">4. Nhập lại (QR mới)</text>
+
+          <!-- ==================== NODES (Z-ORDER 3) ==================== -->
+
+          <!-- Node 1: Đầu ra dây chuyền -->
+          <rect x="48" y="64" width="148" height="76" rx="6" fill="#ffffff" stroke="#bfc0c0" stroke-width="1.1"/>
+          <text x="122" y="92" fill="#2d3142" font-size="12" font-weight="600" text-anchor="middle">Đầu ra dây chuyền</text>
+          <text x="122" y="111" fill="#4f5d75" font-size="10.5" text-anchor="middle">Xả băng cắt tấm</text>
+          <text x="122" y="128" fill="#5a6580" font-size="8.5" font-family="'Geist Mono', monospace" text-anchor="middle">Dán QR · Khai báo khay</text>
+
+          <!-- Node 2: Khu vực Buffer sàn -->
+          <rect x="256" y="64" width="162" height="76" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1.3"/>
+          <text x="337" y="92" fill="#2d3142" font-size="12" font-weight="600" text-anchor="middle">Khu vực Buffer sàn</text>
+          <text x="337" y="111" fill="#4f5d75" font-size="10.5" text-anchor="middle">Chờ AMR bốc khay</text>
+          <text x="337" y="128" fill="#2e5aa8" font-size="8.5" font-family="'Geist Mono', monospace" text-anchor="middle">Location: FLOOR/BUFFER</text>
+
+          <!-- Node 3: Khu vực sản xuất -->
+          <rect x="388" y="166" width="154" height="66" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1.3"/>
+          <text x="465" y="191" fill="#2d3142" font-size="12" font-weight="600" text-anchor="middle">Khu buffer sản xuất</text>
+          <text x="465" y="209" fill="#4f5d75" font-size="10.5" text-anchor="middle">Cấp phôi tổ máy / Laser</text>
+          <text x="465" y="224" fill="#2e5aa8" font-size="8.5" font-family="'Geist Mono', monospace" text-anchor="middle">Location: FLOOR/PROD</text>
+
+          <!-- Node 4: Cổng chung HANDOFF (FOCAL) -->
+          <rect x="624" y="64" width="160" height="80" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1.6"/>
+          <text x="704" y="90" fill="#2d3142" font-size="12.5" font-weight="600" text-anchor="middle">Cổng chung INOUT</text>
+          <text x="704" y="109" fill="#4f5d75" font-size="10.5" text-anchor="middle">Điểm giao nhận AMR ↔ Tháp</text>
+          <text x="704" y="128" fill="#bf4520" font-size="8.5" font-family="'Geist Mono', monospace" font-weight="600" text-anchor="middle">Location: HANDOFF</text>
+
+          <!-- Node 5: Kệ lưu trữ Ô 1 / Ô 2 & Buffer tháp -->
+          <rect x="836" y="64" width="158" height="156" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1.4"/>
+          <text x="915" y="90" fill="#2d3142" font-size="12" font-weight="600" text-anchor="middle">Kệ lưu trữ Tháp</text>
+          <text x="915" y="109" fill="#4f5d75" font-size="10.5" text-anchor="middle">Ô 1 (ngoài) · Ô 2 (sâu)</text>
+          <text x="915" y="126" fill="#4f5d75" font-size="10.5" text-anchor="middle">Cơ cấu móc kéo 2 sâu</text>
+          <line x1="852" y1="142" x2="978" y2="142" stroke="rgba(45,49,66,0.12)" stroke-width="1"/>
+          <text x="915" y="162" fill="#2d3142" font-size="11.5" font-weight="600" text-anchor="middle">Ô đệm Buffer Tháp</text>
+          <text x="915" y="180" fill="#4f5d75" font-size="10" text-anchor="middle">Giữ tạm Ô 1 khi xuất Ô 2</text>
+          <text x="915" y="202" fill="#2e5aa8" font-size="8.5" font-family="'Geist Mono', monospace" text-anchor="middle">STORAGE · BUFFER</text>
+
+          <!-- ==================== DATA OWNERSHIP MATRIX (BOTTOM STRIP) ==================== -->
+          <!-- Box A: Location -->
+          <rect x="46" y="294" width="224" height="84" rx="6" fill="#f5f5f5" stroke="#2e5aa8" stroke-width="1.2"/>
+          <text x="60" y="315" fill="#2e5aa8" font-size="9" font-family="'Geist Mono', monospace" font-weight="600">WMS SỞ HỮU CHÍNH</text>
+          <text x="60" y="335" fill="#2d3142" font-size="13" font-weight="600">Location</text>
+          <text x="60" y="354" fill="#4f5d75" font-size="10.5">Ô kệ, Cổng, Buffer, Sản xuất.</text>
+          <text x="60" y="369" fill="#4f5d75" font-size="10.5">Gắn Tray, Job, tồn kho.</text>
+
+          <!-- Box B: Zone & Zone_type -->
+          <rect x="288" y="294" width="224" height="84" rx="6" fill="#f5f5f5" stroke="#bfc0c0" stroke-width="1.1"/>
+          <text x="302" y="315" fill="#5a6580" font-size="9" font-family="'Geist Mono', monospace" font-weight="600">WMS + WCS DÙNG CHUNG</text>
+          <text x="302" y="335" fill="#2d3142" font-size="13" font-weight="600">Zone &amp; Zone_type</text>
+          <text x="302" y="354" fill="#4f5d75" font-size="10.5">Phân vai khu vực chức năng:</text>
+          <text x="302" y="369" fill="#4f5d75" font-size="10.5">STORAGE, INOUT, BUFFER, MOVING.</text>
+
+          <!-- Box C: Node -->
+          <rect x="530" y="294" width="224" height="84" rx="6" fill="#f5f5f5" stroke="#bf4520" stroke-width="1.2"/>
+          <text x="544" y="315" fill="#bf4520" font-size="9" font-family="'Geist Mono', monospace" font-weight="600">WCS / RCS SỬ DỤNG CHÍNH</text>
+          <text x="544" y="335" fill="#2d3142" font-size="13" font-weight="600">Node (x, y, qrcode)</text>
+          <text x="544" y="354" fill="#4f5d75" font-size="10.5">Đỉnh đồ thị bản đồ 2D/3D.</text>
+          <text x="544" y="369" fill="#4f5d75" font-size="10.5">WMS không dùng để tính tồn.</text>
+
+          <!-- Box D: Direction -->
+          <rect x="772" y="294" width="222" height="84" rx="6" fill="#f5f5f5" stroke="#bf4520" stroke-width="1.2"/>
+          <text x="786" y="315" fill="#bf4520" font-size="9" font-family="'Geist Mono', monospace" font-weight="600">THUẦN WCS / RCS (AMR)</text>
+          <text x="786" y="335" fill="#2d3142" font-size="13" font-weight="600">Direction (Cạnh hướng)</text>
+          <text x="786" y="354" fill="#4f5d75" font-size="10.5">Đường 1 chiều / 2 chiều AMR.</text>
+          <text x="786" y="369" fill="#4f5d75" font-size="10.5">Tầng WMS không đọc trường này.</text>
+        </svg>
+      </div>
+
+      <div class="notes-grid">
+        <div class="note-card">
+          <div class="tag">Nguyên tắc 01</div>
+          <h3>WMS không chạm xuống thiết bị</h3>
+          <p>WMS chỉ phát lệnh theo <code>Location</code> và nhận sự kiện (<code>AT_PORT</code>, <code>COMPLETED</code>). Đổi từ vận hành thủ công sang AMR/PLC chỉ cần thay Adapter ở tầng WCS.</p>
+        </div>
+        <div class="note-card">
+          <div class="tag">Nguyên tắc 02</div>
+          <h3>Đồng bộ bản đồ 1 chiều</h3>
+          <p><code>Map Master</code> là nơi duy nhất sửa <code>zone</code>, <code>node</code>, <code>direction</code>, <code>location</code>. Khi lưu sẽ xuất bản snapshot đồ thị cho WCS/RCS, tránh 2 hệ thống sửa chéo DB.</p>
+        </div>
+        <div class="note-card">
+          <div class="tag">Nguyên tắc 03</div>
+          <h3>Tách mã ô khỏi địa chỉ PLC</h3>
+          <p><code>Location.code</code> ổn định cho nghiệp vụ kho. Địa chỉ vật lý (<code>tower·level·side·depth</code> cho PLC, <code>qrcode</code> sàn cho AMR) nằm ở lớp ánh xạ thiết bị.</p>
+        </div>
+        <div class="note-card">
+          <div class="tag">Nguyên tắc 04</div>
+          <h3>Khóa tài nguyên dùng chung</h3>
+          <p>Cổng <code>HANDOFF</code> và ô <code>BUFFER</code> được tuần tự hóa ở biên WMS/WCS (hiện đang khóa bằng transaction + giữ chỗ job <code>RUNNING</code>) để tránh va chạm nhập – xuất.</p>
+        </div>
+      </div>
+    </section>
+  </div>
+</body>
+</html>

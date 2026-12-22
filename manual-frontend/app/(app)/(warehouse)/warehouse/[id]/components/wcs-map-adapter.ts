@@ -123,6 +123,13 @@ export const BINDING_TYPE_OPTIONS = [
   { value: 'DIRECT_ADDRESS', label: 'DIRECT_ADDRESS (Địa chỉ trực tiếp)' },
 ];
 
+export const TRAFFIC_ZONE_TYPE_OPTIONS = [
+  { value: 'CAPACITY_LIMIT', label: 'CAPACITY_LIMIT (Giới hạn số xe)' },
+  { value: 'SAFETY_INTERLOCK', label: 'SAFETY_INTERLOCK (Khóa an toàn / Cửa)' },
+  { value: 'EXCLUSIVE', label: 'EXCLUSIVE (Vùng độc quyền 1 xe)' },
+  { value: 'NO_ENTRY', label: 'NO_ENTRY (Vùng cấm vào)' },
+];
+
 export function pointTypeToAreaType(pointType?: string): string {
   switch ((pointType || '').toUpperCase()) {
     case 'STORAGE':
@@ -368,6 +375,18 @@ export function serializeSubMapLayout(
 
   const stationCodeSet = new Set(stations.map((s) => s.code));
 
+  const existingNodeById = new Map<string, WcsNode>();
+  for (const n of existingSubMapNodes) existingNodeById.set(n.id, n);
+
+  const existingEdgeByPair = new Map<string, WcsEdge>();
+  for (const e of existingSubMapEdges) {
+    const fromN = existingNodeById.get(e.from_node_id);
+    const toN = existingNodeById.get(e.to_node_id);
+    if (fromN && toN) {
+      existingEdgeByPair.set(`${fromN.code}->${toN.code}`, e);
+    }
+  }
+
   const edgeKeys = new Set<string>();
   const edges: WcsLayoutEdgeInput[] = [];
 
@@ -375,12 +394,21 @@ export function serializeSubMapLayout(
     const key = `${fromCode}->${toCode}`;
     if (edgeKeys.has(key) || fromCode === toCode) return;
     edgeKeys.add(key);
+    const prev = existingEdgeByPair.get(key);
     edges.push({
       from_node_code: fromCode,
       to_node_code: toCode,
-      edge_type: 'LINE',
-      distance_mm: distanceMM,
-      cost_weight: 100,
+      edge_type: prev?.edge_type || 'LINE',
+      distance_mm: prev?.distance_mm && prev.distance_mm > 0 ? prev.distance_mm : distanceMM,
+      cost_weight: prev?.cost_weight && prev.cost_weight > 0 ? prev.cost_weight : 100,
+      ...(prev?.max_velocity_mms != null ? { max_velocity_mms: prev.max_velocity_mms } : {}),
+      ...(prev?.limit_weight_kg != null ? { limit_weight_kg: prev.limit_weight_kg } : {}),
+      ...(prev?.required_capabilities?.length
+        ? { required_capabilities: prev.required_capabilities }
+        : {}),
+      ...(prev?.control_points != null ? { control_points: prev.control_points } : {}),
+      ...(prev?.attributes ? { attributes: prev.attributes } : {}),
+      ...(prev ? { is_enabled: prev.is_enabled } : {}),
     });
   };
 
@@ -404,8 +432,6 @@ export function serializeSubMapLayout(
     }
   }
 
-  const existingNodeById = new Map<string, WcsNode>();
-  for (const n of existingSubMapNodes) existingNodeById.set(n.id, n);
   const currentCodeSet = new Set(nodes.map((n) => n.code));
 
   for (const e of existingSubMapEdges) {

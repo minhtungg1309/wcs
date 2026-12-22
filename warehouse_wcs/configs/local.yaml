@@ -18,6 +18,7 @@ database:
   min_conns: 2
 
 redis:
+  username: "wcs_state_reader"
   addr: "localhost:6380"
   password: ""
   db: 0
@@ -42,3 +43,6 @@ engine:
   lease_ttl_ms: 15000
   command_timeout_ms: 30000
   outbox_poll_ms: 300
+
+gateway:
+  simulation_endpoint: "127.0.0.1:9096"

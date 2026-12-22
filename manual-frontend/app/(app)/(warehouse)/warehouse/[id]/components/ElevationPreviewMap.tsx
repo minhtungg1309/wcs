@@ -3,7 +3,12 @@
 import React, { useMemo, useState } from "react";
 import { Select, Tag, Tooltip } from "antd";
 import { CheckCircleOutlined, WarningOutlined } from "@ant-design/icons";
-import type { WcsMapSnapshot, WcsSubMap } from "@/types/wcs";
+import type {
+  WcsDeviceWithRuntime,
+  WcsLoadUnitRuntime,
+  WcsMapSnapshot,
+  WcsSubMap,
+} from "@/types/wcs";
 import {
   buildSubMapCanvasNodes,
   getSubMapGridSpec,
@@ -17,6 +22,8 @@ interface ElevationPreviewMapProps {
   subMaps: WcsSubMap[];
   activeSubMapId: string;
   liveActiveNodes: Record<string, WcsPositionConfig>;
+  devices?: WcsDeviceWithRuntime[];
+  loadUnits?: WcsLoadUnitRuntime[];
   onSelectSubMap?: (subMapId: string) => void;
 }
 
@@ -54,9 +61,44 @@ export default function ElevationPreviewMap({
   subMaps,
   activeSubMapId,
   liveActiveNodes,
+  devices = [],
+  loadUnits = [],
   onSelectSubMap,
 }: ElevationPreviewMapProps) {
   const [sliceRow, setSliceRow] = useState<number | "ALL">("ALL");
+
+  // Index live load units by location_code / physical_slot_ref
+  const loadUnitByLoc = useMemo(() => {
+    const map = new Map<string, WcsLoadUnitRuntime>();
+    loadUnits.forEach((lu) => {
+      if (lu.holder_type !== "LOCATION") return;
+      if (lu.location_code) map.set(lu.location_code, lu);
+      if (lu.physical_slot_ref) map.set(lu.physical_slot_ref, lu);
+    });
+    return map;
+  }, [loadUnits]);
+
+  // Index live devices by floor level (from raw_state.current_level or z/1000+1 or sub_map_id)
+  const devicesByFloorNo = useMemo(() => {
+    const map = new Map<number, WcsDeviceWithRuntime[]>();
+    const smFloorById = new Map<string, number>();
+    subMaps.forEach((sm) => smFloorById.set(sm.id, sm.floor_no));
+
+    devices.forEach((d) => {
+      const rt = d.runtime;
+      if (!rt) return;
+      const rawLevel = Number(rt.raw_state?.current_level);
+      const level =
+        Number.isFinite(rawLevel) && rawLevel > 0
+          ? rawLevel
+          : rt.current_sub_map_id && smFloorById.has(rt.current_sub_map_id)
+            ? smFloorById.get(rt.current_sub_map_id)!
+            : Math.max(1, Math.round((rt.z || 0) / 1000) + 1);
+      if (!map.has(level)) map.set(level, []);
+      map.get(level)!.push(d);
+    });
+    return map;
+  }, [devices, subMaps]);
 
   // Sort floors bottom-to-top for elevation display (highest floor at top of screen, Floor 1 at bottom)
   const sortedFloorsDesc = useMemo(() => {
@@ -66,7 +108,15 @@ export default function ElevationPreviewMap({
   }, [subMaps]);
 
   // Build grid data per SubMap (using liveActiveNodes for the currently edited SubMap!)
-  const { maxCols, maxRows, cellByFloorCol, alignmentCheck } = useMemo(() => {
+  const {
+    maxCols,
+    maxRows,
+    cellByFloorCol,
+    lifterHomeFloorByCol,
+    lifterShaftCount,
+    stationAreaByCode,
+    alignmentCheck,
+  } = useMemo(() => {
     let colsMax = 1;
     let rowsMax = 1;
     const grid = new Map<string, ProjectedCell>();
@@ -160,10 +210,30 @@ export default function ElevationPreviewMap({
       message = "Đang xem mặt đứng (chỉ xem)";
     }
 
+    const lifterHomeFloorByCol = new Map<number, number>();
+    for (const [key, cell] of grid.entries()) {
+      const pt = (cell.node.wcs?.point_type || cell.node.pointType || "").toUpperCase();
+      if (pt !== "TRANSFER") continue;
+      const prev = lifterHomeFloorByCol.get(cell.col);
+      if (prev === undefined || cell.subMap.floor_no < prev) {
+        lifterHomeFloorByCol.set(cell.col, cell.subMap.floor_no);
+      }
+    }
+
+    // Check which lifter columns have a live LIFTER device mapped (so preview mode only falls back to Home when no live device exists for that shaft)
+    const lifterShaftCount = lifterHomeFloorByCol.size;
+    const stationAreaByCode = new Map<string, string>();
+    snapshot.stations.forEach((st) => {
+      stationAreaByCode.set(st.code, st.area_id);
+    });
+
     return {
       maxCols: colsMax,
       maxRows: rowsMax,
       cellByFloorCol: grid,
+      lifterHomeFloorByCol,
+      lifterShaftCount,
+      stationAreaByCode,
       alignmentCheck: { aligned, message },
     };
   }, [sortedFloorsDesc, snapshot, activeSubMapId, liveActiveNodes, sliceRow]);
@@ -178,6 +248,18 @@ export default function ElevationPreviewMap({
     if (!cell) return false;
     const pt = (cell.node.wcs?.point_type || cell.node.pointType || "").toUpperCase();
     return pt === "STORAGE";
+  };
+
+  // Helper to check if a cell at (floorIdx, col) is a Lifter shaft (TRANSFER)
+  const isLifterAt = (floorIdx: number, col: number): boolean => {
+    if (floorIdx < 0 || floorIdx >= sortedFloorsDesc.length || col < 0 || col >= maxCols) {
+      return false;
+    }
+    const sm = sortedFloorsDesc[floorIdx];
+    const cell = cellByFloorCol.get(`${sm.id}:${col}`);
+    if (!cell) return false;
+    const pt = (cell.node.wcs?.point_type || cell.node.pointType || "").toUpperCase();
+    return pt === "TRANSFER";
   };
 
   return (
@@ -273,40 +355,95 @@ export default function ElevationPreviewMap({
                         const isLifter = pt === "TRANSFER";
                         const isHandoff = pt === "HANDOFF";
 
+                        const hasLifterAbove = isLifter && isLifterAt(floorIdx - 1, c);
+                        const hasLifterBelow = isLifter && isLifterAt(floorIdx + 1, c);
+
+                        // Live runtime overlays: Load Unit occupying this slot, or Lifter device currently at this floor/shaft
+                        const locCode = cell?.node.wcs?.binding?.location_code || cell?.node.code || "";
+                        const slotRef = cell?.node.wcs?.binding?.physical_slot_ref || "";
+                        const occupiedLoad =
+                          (locCode && loadUnitByLoc.get(locCode)) ||
+                          (slotRef && loadUnitByLoc.get(slotRef)) ||
+                          null;
+
+                        const cellAreaId =
+                          (cell?.node.wcs?.station?.code &&
+                            stationAreaByCode.get(cell.node.wcs.station.code)) ||
+                          sm.area_id;
+                        const cellMM = Number(sm.attributes?.cell_mm) || 1200;
+                        const matchesShaftDevice = (d: WcsDeviceWithRuntime) => {
+                          if (d.device.device_class !== "LIFTER") return false;
+                          if (lifterShaftCount <= 1) return true;
+                          if (d.device.area_id && cellAreaId && d.device.area_id === cellAreaId) {
+                            return true;
+                          }
+                          if (d.runtime && typeof d.runtime.x === "number") {
+                            return Math.round(d.runtime.x / cellMM) === c;
+                          }
+                          return false;
+                        };
+
+                        const hasLiveLifterForShaft = isLifter
+                          ? devices.some(matchesShaftDevice)
+                          : false;
+                        const floorDevices = devicesByFloorNo.get(sm.floor_no) || [];
+                        const activeLifterHere = isLifter
+                          ? floorDevices.find(matchesShaftDevice) || null
+                          : null;
+
+                        const isHomeLifterFloor =
+                          isLifter && lifterHomeFloorByCol.get(c) === sm.floor_no;
+                        const showLifterCabin =
+                          isLifter &&
+                          (activeLifterHere !== null ||
+                            (!hasLiveLifterForShaft && isHomeLifterFloor));
+
                         let bgColor = "transparent";
                         if (isStorage) bgColor = "#EEF6FF";
-                        else if (isLifter) bgColor = "#FFFBF5";
+                        else if (isLifter) bgColor = showLifterCabin ? "#FFF7ED" : "#FFFDF9";
                         else if (isHandoff) bgColor = "#D2FFDB";
                         else if (pt === "WAIT") bgColor = "#F4F8FF";
                         else if (pt === "ROUTE") bgColor = "#F8FAFC";
                         else if (pt === "CHARGE") bgColor = "#FAF5FF";
 
-                        // Draw clean outer blue borders around contiguous STORAGE blocks (just like Image 2!)
+                        if (activeLifterHere) {
+                          bgColor =
+                            activeLifterHere.runtime?.op_state === "BUSY"
+                              ? "#FED7AA"
+                              : "#FFEDD5";
+                        }
+
+                        // Draw clean outer blue borders around contiguous STORAGE blocks
+                        // and continuous vertical orange shaft borders for Lifter columns
                         const borderTop = isStorage && !isStorageAt(floorIdx - 1, c)
                           ? "1.5px solid #2563EB"
                           : isLifter
-                            ? "1px solid #FF8D28"
+                            ? hasLifterAbove
+                              ? "1px dashed #FED7AA"
+                              : "1.5px solid #FF8D28"
                             : isHandoff
                               ? "1px solid #009130"
                               : "1px solid transparent";
                         const borderBottom = isStorage && !isStorageAt(floorIdx + 1, c)
                           ? "1.5px solid #2563EB"
                           : isLifter
-                            ? "1px solid #FF8D28"
+                            ? hasLifterBelow
+                              ? "1px dashed #FED7AA"
+                              : "1.5px solid #FF8D28"
                             : isHandoff
                               ? "1px solid #009130"
                               : "1px solid transparent";
                         const borderLeft = isStorage && !isStorageAt(floorIdx, c - 1)
                           ? "1.5px solid #2563EB"
                           : isLifter
-                            ? "1px solid #FF8D28"
+                            ? "1.5px solid #FF8D28"
                             : isHandoff
                               ? "1px solid #009130"
                               : "1px solid transparent";
                         const borderRight = isStorage && !isStorageAt(floorIdx, c + 1)
                           ? "1.5px solid #2563EB"
                           : isLifter
-                            ? "1px solid #FF8D28"
+                            ? "1.5px solid #FF8D28"
                             : isHandoff
                               ? "1px solid #009130"
                               : "1px solid transparent";
@@ -320,7 +457,11 @@ export default function ElevationPreviewMap({
 
                         const content = (
                           <div
-                            className="flex items-center justify-center relative shrink-0 select-none"
+                            className={`flex items-center justify-center relative shrink-0 select-none transition-colors duration-200 ${
+                              activeLifterHere?.runtime?.op_state === "BUSY"
+                                ? "ring-2 ring-[#EA580C] z-10"
+                                : ""
+                            }`}
                             style={{
                               width: CELL_PX,
                               height: CELL_PX,
@@ -332,17 +473,98 @@ export default function ElevationPreviewMap({
                             }}
                           >
                             {cell ? (
-                              <img
-                                src={`/svgMap/${tileImg || "node.svg"}`}
-                                alt={pt}
-                                className={
-                                  tileImg === "lifter-new.svg"
-                                    ? "w-[24px] h-[16px]"
-                                    : tileImg === "nx.svg"
-                                      ? "w-[20px] h-[20px]"
-                                      : "w-[26px] h-[26px]"
-                                }
-                              />
+                              <>
+                                {isLifter ? (
+                                  <>
+                                    {/* Continuous vertical guide rails for Lifter shaft */}
+                                    <svg
+                                      viewBox="0 0 38 38"
+                                      className="absolute inset-0 w-full h-full pointer-events-none"
+                                      aria-hidden="true"
+                                    >
+                                      <line
+                                        x1="9"
+                                        y1={hasLifterAbove ? "0" : "4"}
+                                        x2="9"
+                                        y2={hasLifterBelow ? "38" : "34"}
+                                        stroke="#FDBA74"
+                                        strokeWidth="1.75"
+                                      />
+                                      <line
+                                        x1="29"
+                                        y1={hasLifterAbove ? "0" : "4"}
+                                        x2="29"
+                                        y2={hasLifterBelow ? "38" : "34"}
+                                        stroke="#FDBA74"
+                                        strokeWidth="1.75"
+                                      />
+                                      {!showLifterCabin && (
+                                        <>
+                                          <line
+                                            x1="19"
+                                            y1={hasLifterAbove ? "0" : "6"}
+                                            x2="19"
+                                            y2={hasLifterBelow ? "38" : "32"}
+                                            stroke="#FB923C"
+                                            strokeWidth="1"
+                                            strokeDasharray="3 3"
+                                            opacity="0.7"
+                                          />
+                                          <circle
+                                            cx="19"
+                                            cy="19"
+                                            r="2.5"
+                                            fill="#FFF7ED"
+                                            stroke="#F97316"
+                                            strokeWidth="1.25"
+                                          />
+                                        </>
+                                      )}
+                                    </svg>
+                                    {showLifterCabin && (
+                                      <img
+                                        src="/svgMap/lifter-new.svg"
+                                        alt="Lifter Cabin"
+                                        className="w-[24px] h-[16px] relative z-[1] drop-shadow-xs"
+                                      />
+                                    )}
+                                  </>
+                                ) : occupiedLoad ? (
+                                  <img
+                                    src="/svgMap/goods.svg"
+                                    alt={occupiedLoad.load_unit_code}
+                                    className="w-[26px] h-[26px]"
+                                  />
+                                ) : (
+                                  <img
+                                    src={`/svgMap/${tileImg || "node.svg"}`}
+                                    alt={pt}
+                                    className={
+                                      tileImg === "lifter-new.svg"
+                                        ? "w-[24px] h-[16px]"
+                                        : tileImg === "nx.svg"
+                                          ? "w-[20px] h-[20px]"
+                                          : "w-[26px] h-[26px]"
+                                    }
+                                  />
+                                )}
+                                {activeLifterHere && (
+                                  <span
+                                    className={`absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full border border-white z-[2] ${
+                                      activeLifterHere.runtime?.op_state === "BUSY"
+                                        ? "bg-[#EA580C] animate-ping"
+                                        : "bg-[#16A34A]"
+                                    }`}
+                                  />
+                                )}
+                                {activeLifterHere?.runtime?.has_load && (
+                                  <img
+                                    src="/svgMap/goods.svg"
+                                    alt="Carrying load"
+                                    className="w-[15px] h-[15px] absolute bottom-0.5 right-0.5 drop-shadow z-[2]"
+                                  />
+                                )}
+                              </>
                             ) : (
                               <span className="w-[4px] h-[4px] rounded-full bg-[#677594]/70" />
                             )}
@@ -362,12 +584,30 @@ export default function ElevationPreviewMap({
                                   {sm.code} · Cột {getColName(c)} · Hàng {cell.row + 1}
                                 </div>
                                 <div>Mã node: {cell.node.code}</div>
-                                <div>Loại: {pt}</div>
+                                <div>
+                                  Loại:{" "}
+                                  {isLifter
+                                    ? showLifterCabin
+                                      ? "Trục Lifter · Vị trí Cabin (TRANSFER)"
+                                      : "Trục di chuyển Lifter · Điểm dừng tầng (TRANSFER)"
+                                    : pt}
+                                </div>
                                 {cell.node.wcs?.station?.code && (
                                   <div>Trạm: {cell.node.wcs.station.code}</div>
                                 )}
                                 {cell.node.wcs?.binding?.location_code && (
                                   <div>Vị trí: {cell.node.wcs.binding.location_code}</div>
+                                )}
+                                {occupiedLoad && (
+                                  <div className="text-emerald-300 font-semibold">
+                                    Đang chứa khay: {occupiedLoad.load_unit_code}
+                                  </div>
+                                )}
+                                {activeLifterHere && (
+                                  <div className="text-orange-300 font-semibold">
+                                    Lifter: {activeLifterHere.device.sn} ({activeLifterHere.runtime?.op_state})
+                                    {activeLifterHere.runtime?.has_load ? " · Đang mang hàng" : ""}
+                                  </div>
                                 )}
                                 {cell.allRowMatches.length > 1 && (
                                   <div className="text-amber-300">

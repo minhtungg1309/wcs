@@ -4,6 +4,20 @@ Nền tảng điều phối và điều khiển thiết bị kho độc lập (*
 
 ---
 
+
+## Device Gateway (gRPC)
+
+WCS connects to the external [Device Gateway](../device_gateway/README.md) through the unified gRPC contract [device.proto](../contracts/device/v1/device.proto). Device drivers and physical simulation live in [device_gateway](../device_gateway) and [device_simulator](../device_simulator). The WCS device module handles registration and selection; execution depends on ports.
+
+For the default Tower/AMR simulation, start the SIM Gateway:
+
+```powershell
+cd ../device_gateway
+go run ./cmd/server -config configs/virtual.json
+```
+
+The WCS default SIM Gateway endpoint is `127.0.0.1:9096` (`gateway.simulation_endpoint` in configs/local.yaml). All devices use the `gateway_grpc` transport; virtual profiles are configured with `config.simulation_profile` (`virtual_tower` or `virtual_amr`). For SEER, the same `gateway_grpc` transport uses the configured Gateway endpoint and robot SN.
+
 ## 1. Kiến trúc Clean Architecture & Luật phụ thuộc
 
 Hệ thống tuân thủ **Dependency Rule** của Clean Architecture — mọi mũi tên `import` chỉ đi **từ vòng ngoài vào vòng trong**, lõi nghiệp vụ không bao giờ phụ thuộc vào PostgreSQL, Kafka, HTTP hay giao thức PLC:
@@ -37,7 +51,7 @@ warehouse_wcs/
 ├── cmd/                                 # Entry points (chỉ gọi initialize, không chứa logic)
 │   ├── server/
 │   │   └── main.go                      # Binary chính Go WCS Modular Monolith
-│   ├── simulator/                       # Tiến trình mô phỏng độc lập giữ state riêng (test restart M1)
+│   ├── simulator/                       # HTTP compatibility proxy to external SIM Gateway
 │   │   └── main.go
 │   └── tools/                           # Chỉ giữ các tool vận hành & kiểm thử cốt lõi
 │       ├── migrate/                     # Chạy SQL migrations lên PostgreSQL
@@ -105,11 +119,9 @@ warehouse_wcs/
 │   │   └── ws/                          # Kênh giám sát 2D/3D chỉ đọc (MQTT WS / WebSocket)
 │   │
 │   ├── gateway/                         # [VÒNG 4 · Module 07] Outbound Device Adapters (Southbound)
-│   │   ├── simulator/                   # VirtualTower & VirtualAMR adapter
-│   │   ├── modbus/                      # (Phần cứng thật) PLC Modbus TCP
-│   │   ├── s7/                          # (Phần cứng thật) Siemens S7 PLC
-│   │   ├── mqtt/                        # (Sau M1) Shuttle / Robot qua MQTT
-│   │   └── fleet/                       # (Sau M1) Adapter cho Fleet Manager hãng (VDA5050 / REST)
+│   │   ├── grpc_adapter.go              # Unified Device Gateway client
+│   │   ├── registry.go                  # Transport selection and mode isolation
+│   │   └── http_hub.go                  # Compatibility HTTP client
 │   │
 │   ├── infra/                           # [VÒNG 4] Hạ tầng & Triển khai kỹ thuật
 │   │   ├── config/                      # Nạp & validate cấu hình YAML/ENV
@@ -127,7 +139,7 @@ warehouse_wcs/
 └── go.mod
 ```
 
-> **Ghi chú hiện trạng:** Các thư mục ghi *(Sau M1)* và *(Phần cứng thật)* là phần mở rộng theo lộ trình; hiện tại mã nguồn đã có sẵn khung `domain`, `ports`, `execution`, `workflow`, `integration`, `gateway/simulator`, `infra/config`, `infra/sqlcdb` và `initialize`.
+> **Ghi chú hiện trạng:** Các thư mục ghi *(Sau M1)* và *(Phần cứng thật)* là phần mở rộng theo lộ trình; hiện tại mã nguồn đã có sẵn khung `domain`, `ports`, `execution`, `workflow`, `integration`, `gateway`, `infra/config`, `infra/sqlcdb` và `initialize`.
 
 ---
 
@@ -137,7 +149,7 @@ warehouse_wcs/
 | :--- | :--- | :--- |
 | `cmd/server` + `internal/initialize` (Manual DI) + `sqlc` | **Tốt — Kế thừa** | Giữ nguyên DI thủ công rõ ràng, không dùng framework DI ẩn. |
 | Chia tầng phẳng `controller / service / repo / dto / response` | **Chưa tối ưu — Dễ phình God-service** (`orchestrator.go` ~3000 dòng) | Chia vòng 3 theo **6 module nghiệp vụ có ranh giới rõ** (`mapspace`, `execution`, `workflow`, `traffic`, `device`, `monitoring`). |
-| `service/{shuttle,amr,lifter,conveyor}` trộn nghiệp vụ & thiết bị | **Rò rỉ phần cứng vào lõi** | Tách sạch: bước trung tính ở `execution` / `workflow`, giao thức hãng nằm trọn trong `gateway/`. |
+| `service/{shuttle,amr,lifter,conveyor}` trộn nghiệp vụ & thiết bị | **Rò rỉ phần cứng vào lõi** | Tách sạch: bước trung tính ở `execution` / `workflow`, giao thức hãng nằm trong ứng dụng `device_gateway/`. |
 | `database/`, `messaging/`, `config/`, `logger/` nằm ngang hàng `domain/` | **Mờ ranh giới hạ tầng** | Gom toàn bộ hạ tầng vào `internal/infra/`, chỉ tương tác với lõi qua `internal/ports/`. |
 | `map_state` chứa cả `kafka_consumer.go` | **Trộn transport với state** | Tách toàn bộ HTTP/Kafka/WS vào `internal/integration/`; `mapspace/` chỉ giữ nghiệp vụ bản đồ. |
 | `cmd/cli/` có ~18 lệnh debug tạm (`check_db`, `check_loc`, `test_insert`...) | **Rối công cụ vận hành** | Giữ gọn 3 tool cốt lõi trong `cmd/tools/` (`migrate`, `seed_tower_m1`, `mock_wms`) + `cmd/simulator/` độc lập; kiểm chứng bằng `go test`. |
