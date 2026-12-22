@@ -1,5 +1,6 @@
-import { Body, Controller, Get, Inject, Param, Put } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Inject, Param, Put } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
+import { PrismaService } from '../../../database/prisma.service.js';
 import { Permissions } from '../../auth/decorators/permissions.decorator.js';
 import {
   SaveTowerGridDto,
@@ -14,7 +15,22 @@ import { TowerMapRepository } from './tower-map.repository.js';
 @ApiBearerAuth('access-token')
 @Controller('warehouse/:id/tower-map')
 export class TowerMapController {
-  constructor(@Inject(TowerMapRepository) private readonly map: TowerMapRepository) {}
+  constructor(
+    @Inject(TowerMapRepository) private readonly map: TowerMapRepository,
+    @Inject(PrismaService) private readonly prisma: PrismaService,
+  ) {}
+
+  private async assertEditableInWms(warehouseId: string) {
+    const wh = await this.prisma.warehouse.findUnique({
+      where: { id: warehouseId },
+      select: { map_source: true, code: true },
+    });
+    if (wh?.map_source === 'WCS') {
+      throw new BadRequestException(
+        `Kho "${wh.code}" đang sử dụng bản đồ từ Go WCS. Vui lòng chỉnh sửa bản đồ trên WCS Map Editor và bấm Đồng bộ bản đồ.`,
+      );
+    }
+  }
 
   @Get()
   @Permissions('WAREHOUSE:READ')
@@ -32,7 +48,8 @@ export class TowerMapController {
     summary: 'Cập nhật kích thước lưới bản đồ 2D (rows, columns, cell_size) và số lượng module',
   })
   @ApiParam({ name: 'id', description: 'ID kho hàng' })
-  grid(@Param('id') id: string, @Body() dto: SaveTowerGridDto) {
+  async grid(@Param('id') id: string, @Body() dto: SaveTowerGridDto) {
+    await this.assertEditableInWms(id);
     return this.map.saveGrid(id, dto);
   }
 
@@ -40,7 +57,8 @@ export class TowerMapController {
   @Permissions('WAREHOUSE:UPDATE')
   @ApiOperation({ summary: 'Lưu bố cục các module / tháp và lưới tọa độ nodes trên bản đồ 2D' })
   @ApiParam({ name: 'id', description: 'ID kho hàng' })
-  layout(@Param('id') id: string, @Body() dto: SaveTowerMapDto) {
+  async layout(@Param('id') id: string, @Body() dto: SaveTowerMapDto) {
+    await this.assertEditableInWms(id);
     return this.map.saveLayout(id, dto);
   }
 
@@ -50,7 +68,8 @@ export class TowerMapController {
     summary: 'Lưu cấu hình khu vực (Zones - cả TOWER và FLOOR) và gán nodes vào khu vực',
   })
   @ApiParam({ name: 'id', description: 'ID kho hàng' })
-  zones(@Param('id') id: string, @Body() dto: SaveTowerZonesDto) {
+  async zones(@Param('id') id: string, @Body() dto: SaveTowerZonesDto) {
+    await this.assertEditableInWms(id);
     return this.map.saveZones(id, dto);
   }
 
@@ -59,11 +78,12 @@ export class TowerMapController {
   @ApiOperation({ summary: 'Cấu hình chi tiết một ô vị trí (Node): tên, QR, hướng di chuyển, tầng' })
   @ApiParam({ name: 'id', description: 'ID kho hàng' })
   @ApiParam({ name: 'nodeId', description: 'ID node cần cấu hình' })
-  node(
+  async node(
     @Param('id') id: string,
     @Param('nodeId') nodeId: string,
     @Body() dto: TowerNodeConfigDto,
   ) {
+    await this.assertEditableInWms(id);
     return this.map.configureNode(id, nodeId, dto);
   }
 

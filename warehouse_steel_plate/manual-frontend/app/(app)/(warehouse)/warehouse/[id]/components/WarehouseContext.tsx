@@ -228,7 +228,6 @@ export const WarehouseConfigProvider: React.FC<{
             name: t.tower_name || t.name || "",
             is_active: t.is_active ?? true,
             status: t.status || (t.is_active === false ? "INACTIVE" : "ACTIVE"),
-            plc_ip_address: t.plc_ip_address ?? null,
             max_capacity_kg: t.max_capacity_kg != null ? Number(t.max_capacity_kg) : null,
             warehouse_id: t.warehouse_id || warehouseId,
             tower_order: t.tower_order || 1,
@@ -537,7 +536,6 @@ export const WarehouseConfigProvider: React.FC<{
       warehouse_id: warehouseId,
       tower_order: modules.length + 1,
       status: 'NEW',
-      plc_ip_address: null,
       max_capacity_kg: null,
       isNew: true,
     };

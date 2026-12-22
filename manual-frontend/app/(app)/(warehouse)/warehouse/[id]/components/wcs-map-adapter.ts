@@ -21,6 +21,7 @@ import {
 
 export interface WcsCellStationMeta {
   code: string;
+  area_id?: string;
   station_type: string;
   carry_mode: string;
   capacity: number;
@@ -28,6 +29,7 @@ export interface WcsCellStationMeta {
 
 export interface WcsCellBindingMeta {
   location_code: string;
+  area_id?: string;
   location_type: WcsLocationType;
   binding_type: WcsBindingType;
   physical_slot_ref: string;
@@ -259,7 +261,7 @@ export function buildSubMapCanvasNodes(
 
     result[fullKey] = {
       key: fullKey,
-      regionId: subMap.area_id,
+      regionId: bInfo?.binding.area_id || st?.area_id || subMap.area_id || '',
       nodeType: 'FLOOR',
       pointType: n.point_type,
       name: bInfo?.binding.location_code || n.code,
@@ -286,6 +288,7 @@ export function buildSubMapCanvasNodes(
         station: st
           ? {
               code: st.code,
+              area_id: st.area_id,
               station_type: st.station_type,
               carry_mode: st.carry_mode,
               capacity: st.capacity,
@@ -294,6 +297,7 @@ export function buildSubMapCanvasNodes(
         binding: bInfo
           ? {
               location_code: bInfo.binding.location_code,
+              area_id: bInfo.binding.area_id,
               location_type: bInfo.binding.location_type,
               binding_type: bInfo.binding.binding_type,
               physical_slot_ref: bInfo.binding.physical_slot_ref,
@@ -365,6 +369,7 @@ export function serializeSubMapLayout(
     if (cfg.wcs?.station?.code?.trim() && cfg.wcs?.station?.station_type?.trim()) {
       stations.push({
         code: cfg.wcs.station.code.trim(),
+        ...(cfg.wcs.station.area_id ? { area_id: cfg.wcs.station.area_id } : {}),
         node_code: code,
         station_type: cfg.wcs.station.station_type.trim(),
         carry_mode: cfg.wcs.station.carry_mode || 'CARRY_LOAD',
@@ -460,6 +465,7 @@ export function serializeSubMapLayout(
           : undefined;
     bindings.push({
       location_code: b.location_code.trim(),
+      ...(b.area_id ? { area_id: b.area_id } : {}),
       location_type: b.location_type || 'STORAGE',
       binding_type: b.binding_type || 'GRAPH_NODE',
       physical_slot_ref: (b.physical_slot_ref || b.location_code).trim(),

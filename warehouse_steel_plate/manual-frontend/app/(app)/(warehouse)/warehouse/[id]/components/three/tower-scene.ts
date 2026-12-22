@@ -22,7 +22,7 @@ export interface SceneFloorCell {
 export interface SceneEdge { from: string; to: string; towerId: string }
 export interface SceneTransferTrack { towerId: string; xMin: number; xMax: number; y: number; z?: number }
 export interface SceneLocation {
-  id: string; node_id: string; tower_id?: string | null; location_scope?: string | null;
+  id: string; node_id?: string | null; tower_id?: string | null; location_scope?: string | null;
   location_type?: string | null;
   side_code?: string | null; level_number?: number | null;
   code?: string; name?: string | null; is_occupied?: boolean; is_reserved?: boolean; is_deleted?: boolean;
@@ -81,10 +81,35 @@ export function buildTowerScene(
   const slots: SceneSlot[] = [];
   const towers: SceneTower[] = [];
   const nodesById = new Map(nodes.filter(n => n.nodeId).map(n => [n.nodeId!, n]));
-  const locationsByNode = new Map(locations.filter(location => {
-    const node = nodesById.get(location.node_id);
-    return !location.is_deleted && node && (!location.tower_id || location.tower_id === node.regionId);
-  }).map(location => [location.node_id, location]));
+  const nodesByCode = new Map<string, SceneNode>();
+  for (const n of nodes) {
+    if (!n.nodeId || !n.code) continue;
+    const key = `${n.regionId || ''}::${n.code.trim().toUpperCase()}`;
+    if (!nodesByCode.has(key)) nodesByCode.set(key, n);
+  }
+  const resolveNode = (location: SceneLocation): SceneNode | undefined => {
+    if (location.node_id && nodesById.has(location.node_id)) {
+      return nodesById.get(location.node_id);
+    }
+    const virtualNode = nodesById.get(`virt-node-${location.id}`);
+    if (virtualNode) return virtualNode;
+    if (location.code) {
+      const codeKey = location.code.trim().toUpperCase();
+      return (
+        nodesByCode.get(`${location.tower_id || ''}::${codeKey}`) ||
+        nodesByCode.get(`::${codeKey}`)
+      );
+    }
+    return undefined;
+  };
+  const locationsByNode = new Map<string, SceneLocation>();
+  for (const location of locations) {
+    if (location.is_deleted) continue;
+    const node = resolveNode(location);
+    if (node?.nodeId && (!location.tower_id || location.tower_id === node.regionId)) {
+      locationsByNode.set(node.nodeId, location);
+    }
+  }
   const occupancyFor = (location?: SceneLocation) => location && ({
     type: location.location_type,
     occupied: !!location.is_occupied,
@@ -161,17 +186,17 @@ export function buildTowerScene(
   };
   for (const module of ordered) {
     const members = locations.filter(location => {
-      const node = nodesById.get(location.node_id);
+      const node = resolveNode(location);
       return !location.is_deleted && node?.regionId === module.id && node.areaType === 'storage'
         && validCoordinate(node.x) && validCoordinate(node.y)
         && (!location.tower_id || location.tower_id === module.id)
         && !!location.side_code?.trim() && Number.isSafeInteger(location.level_number) && location.level_number! > 0;
     });
     const sides = [...new Set(members.map(l => l.side_code!.trim()))].sort((a, b) => {
-      const sideColumn = (side: string) => Math.min(...members.filter(l => l.side_code!.trim() === side).map(l => Number(nodesById.get(l.node_id)?.x)).filter(Number.isFinite), Infinity);
+      const sideColumn = (side: string) => Math.min(...members.filter(l => l.side_code!.trim() === side).map(l => Number(resolveNode(l)?.x)).filter(Number.isFinite), Infinity);
       return sideColumn(a) - sideColumn(b) || a.localeCompare(b);
     });
-    const bankXs = [...new Set(members.map(location => projectX(Number(nodesById.get(location.node_id)!.x))))].sort((a, b) => a - b);
+    const bankXs = [...new Set(members.map(location => projectX(Number(resolveNode(location)!.x))))].sort((a, b) => a - b);
     const moduleXs = nodes.filter(node => node.regionId === module.id && validCoordinate(node.x)).map(node => projectX(Number(node.x)));
     const centers = bankXs.length ? bankXs : moduleXs;
     const towerX = centers.length ? (Math.min(...centers) + Math.max(...centers)) / 2 : emptyCursor;
@@ -184,11 +209,13 @@ export function buildTowerScene(
     towers.push(tower);
     for (const location of members) {
       if (ids.has(location.id)) continue;
+      const node = resolveNode(location);
+      if (!node?.nodeId) continue;
       ids.add(location.id);
       const side = location.side_code!.trim();
-      slots.push({ id: location.id, nodeId: location.node_id, towerId: module.id, towerName: module.name,
+      slots.push({ id: location.id, nodeId: node.nodeId, towerId: module.id, towerName: module.name,
         code: location.code || location.id, name: location.name || location.code || '', side, level: location.level_number!,
-        x: projectX(Number(nodesById.get(location.node_id)!.x)),
+        x: projectX(Number(node.x)),
         y: PREVIEW.base + (location.level_number! - 1) * PREVIEW.levelPitch,
         z: towerZ,
         depth: towerDepth,
@@ -243,9 +270,12 @@ export function buildTowerScene(
     return (rowCenter - row) * pitchZ;
   };
 
-  const floorLocationsByNode = new Map(
-    locations.filter(l => !l.is_deleted && l.location_scope === 'FLOOR').map(l => [l.node_id, l]),
-  );
+  const floorLocationsByNode = new Map<string, SceneLocation>();
+  for (const l of locations) {
+    if (l.is_deleted || l.location_scope !== 'FLOOR') continue;
+    const node = resolveNode(l);
+    if (node?.nodeId) floorLocationsByNode.set(node.nodeId, l);
+  }
   const floorCells: SceneFloorCell[] = [];
   for (const node of nodes.filter(n => !n.regionId)) {
     if (!node.nodeId || pointIds.has(node.nodeId) || node.x === '' || node.y === '' || node.x == null || node.y == null) continue;

@@ -432,7 +432,6 @@ function ProfileInner({
                         code: module.code,
                         name: module.name,
                         ...(module.status ? { status: module.status } : {}),
-                        ...(module.plc_ip_address !== undefined ? { plc_ip_address: module.plc_ip_address } : {}),
                         ...(module.max_capacity_kg !== undefined ? { max_capacity_kg: module.max_capacity_kg } : {}),
                         nodes: (() => {
                             const cells = finalFloors.filter(f => f.moduleId === module.id).flatMap(f => f.nodes);
@@ -1181,16 +1180,6 @@ function ProfileInner({
                                                                             placeholder="Tải trọng tối đa 1 ô (kg)"
                                                                             value={mod.max_capacity_kg != null ? String(mod.max_capacity_kg) : ""}
                                                                             onChange={(val) => updateModule(mod.id, { max_capacity_kg: val === "" ? null : Number(val) })}
-                                                                        />
-                                                                    </FormRow>
-                                                                    <FormRow label="IP PLC">
-                                                                        <CustomInput
-                                                                            disabled={isModuleFieldsDisabled}
-                                                                            placeholder="VD: 192.168.1.10"
-                                                                            maxLength={50}
-                                                                            className={`!h-[32px] !rounded-[8px] ${isModuleFieldsDisabled ? '!text-[#54545499]' : '!text-[#484848]'}`}
-                                                                            value={mod.plc_ip_address || ""}
-                                                                            onChange={(e) => updateModule(mod.id, { plc_ip_address: e.target.value })}
                                                                         />
                                                                     </FormRow>
                                                                     <FormRow label="Trạng thái" required>

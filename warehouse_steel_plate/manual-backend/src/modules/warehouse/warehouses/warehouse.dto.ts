@@ -28,6 +28,23 @@ export class CreateWarehouseDto {
   warehouse_type?: string;
 
   @ApiPropertyOptional({
+    example: 'WCS',
+    description: 'Nguồn quản lý bản đồ (WMS | WCS)',
+    enum: ['WMS', 'WCS'],
+    default: 'WMS',
+  })
+  @IsString()
+  @IsOptional()
+  map_source?: string;
+
+  @ApiPropertyOptional({
+    description: 'ID Site tương ứng bên Go WCS (nếu map_source = WCS)',
+  })
+  @IsString()
+  @IsOptional()
+  wcs_site_id?: string;
+
+  @ApiPropertyOptional({
     example: 4,
     description: 'Số lượng module / tháp khởi tạo ban đầu',
     default: 0,
@@ -60,6 +77,22 @@ export class UpdateWarehouseDto {
   @IsString()
   @IsOptional()
   warehouse_type?: string;
+
+  @ApiPropertyOptional({
+    example: 'WCS',
+    description: 'Nguồn quản lý bản đồ (WMS | WCS)',
+    enum: ['WMS', 'WCS'],
+  })
+  @IsString()
+  @IsOptional()
+  map_source?: string;
+
+  @ApiPropertyOptional({
+    description: 'ID Site tương ứng bên Go WCS',
+  })
+  @IsString()
+  @IsOptional()
+  wcs_site_id?: string;
 
   @ApiPropertyOptional({ example: 'Kho thép tấm số 1', description: 'Tên kho hàng' })
   @IsString()

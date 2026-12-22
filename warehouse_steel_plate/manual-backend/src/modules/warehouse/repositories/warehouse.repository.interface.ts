@@ -7,7 +7,6 @@ import type {
   TowerRecord,
   ZoneTypeRecord,
   ZoneRecord,
-  DirectionGroupRecord,
   NodeRecord,
   LocationRecord,
 } from '../../../shared/types/persistence-records.js';
@@ -61,8 +60,6 @@ export interface WarehouseRepository {
   >;
   countNodes(where: object): Promise<number>;
   findNodes(where: object, skip: number, pageSize: number): Promise<({ zone: ZoneRecord | null } & NodeRecord)[]>;
-  findDirectionGroupByMask(mask: string): Promise<DirectionGroupRecord | null>;
-  createDirectionGroup(mask: string): Promise<DirectionGroupRecord>;
   updateNodeDirections(
     item: NodeBulkItemDto,
     dataToUpdate: any,
@@ -74,7 +71,7 @@ export interface WarehouseRepository {
     dto: UpdateSingleNodeDto,
   ): Promise<{ count: number }>;
   countLocations(where: object): Promise<number>;
-  findLocations(where: object, skip: number, limit: number): Promise<({ zone: ZoneRecord; node: NodeRecord } & LocationRecord)[]>;
+  findLocations(where: object, skip: number, limit: number): Promise<({ zone: ZoneRecord | null; node: NodeRecord | null } & LocationRecord)[]>;
   findActiveJobs(
     warehouseId: string,
   ): Promise<
@@ -99,6 +96,6 @@ export interface WarehouseRepository {
       status?: number | undefined;
       is_occupied?: boolean | undefined;
     },
-  ): Promise<NodeRecord>;
+  ): Promise<NodeRecord | null>;
 }
 

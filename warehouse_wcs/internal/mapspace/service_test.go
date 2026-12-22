@@ -319,6 +319,26 @@ func (m *memMapRepo) DeleteTrafficZone(_ context.Context, id uuid.UUID) error {
 	return nil
 }
 
+func (m *memMapRepo) UpsertLocationCatalog(_ context.Context, cat domain.LocationCatalog) (domain.LocationCatalog, error) {
+	return cat, nil
+}
+func (m *memMapRepo) PairLocationBindingsByCatalog(_ context.Context, siteID, catalogID uuid.UUID, externalLocationID, locationCode string, physicalSlotRef *string) (int64, error) {
+	var n int64
+	for id, b := range m.bindings {
+		if b.SiteID != siteID {
+			continue
+		}
+		if (physicalSlotRef != nil && *physicalSlotRef != "" && b.PhysicalSlotRef == *physicalSlotRef) || b.LocationCode == locationCode {
+			cid := catalogID
+			eid := externalLocationID
+			b.CatalogID = &cid
+			b.ExternalLocationID = &eid
+			m.bindings[id] = b
+			n++
+		}
+	}
+	return n, nil
+}
 func (m *memMapRepo) UpsertLocationBinding(_ context.Context, b domain.LocationBinding) (domain.LocationBinding, error) {
 	for id, ex := range m.bindings {
 		if ex.MapVersionID == b.MapVersionID && ex.LocationCode == b.LocationCode {
@@ -389,8 +409,9 @@ func TestSaveSubMapLayout_DiffPreservesLinksAndWMSPairing(t *testing.T) {
 	site, _ := repo.UpsertSite(ctx, domain.Site{ID: uuid.New(), SiteCode: "S1", Name: "Site 1"})
 	area, _ := repo.UpsertOperationalArea(ctx, domain.OperationalArea{ID: uuid.New(), SiteID: site.ID, Code: "A1", Name: "Area 1", AreaType: domain.AreaTypeShuttleGrid})
 	mv, _ := svc.CreateDraftMapVersion(ctx, site.ID)
-	sm1, _ := svc.UpsertSubMap(ctx, mv.ID, UpsertSubMapInput{AreaID: area.ID, Code: "F1", FloorNo: 1})
-	sm2, _ := svc.UpsertSubMap(ctx, mv.ID, UpsertSubMapInput{AreaID: area.ID, Code: "F2", FloorNo: 2})
+	areaID := area.ID
+	sm1, _ := svc.UpsertSubMap(ctx, mv.ID, UpsertSubMapInput{AreaID: &areaID, Code: "F1", FloorNo: 1})
+	sm2, _ := svc.UpsertSubMap(ctx, mv.ID, UpsertSubMapInput{AreaID: &areaID, Code: "F2", FloorNo: 2})
 
 	// Initial save on F1 and F2
 	if err := svc.SaveSubMapLayout(ctx, sm1.ID, SaveSubMapLayoutInput{
@@ -498,7 +519,8 @@ func TestTrafficZones_CloneDraft_And_GraphValidation(t *testing.T) {
 	site, _ := repo.UpsertSite(ctx, domain.Site{ID: uuid.New(), SiteCode: "S1", Name: "Site 1"})
 	area, _ := repo.UpsertOperationalArea(ctx, domain.OperationalArea{ID: uuid.New(), SiteID: site.ID, Code: "A1", Name: "Area 1", AreaType: domain.AreaTypeShuttleGrid})
 	mv, _ := svc.CreateDraftMapVersion(ctx, site.ID)
-	sm, _ := svc.UpsertSubMap(ctx, mv.ID, UpsertSubMapInput{AreaID: area.ID, Code: "F1", FloorNo: 1})
+	areaID := area.ID
+	sm, _ := svc.UpsertSubMap(ctx, mv.ID, UpsertSubMapInput{AreaID: &areaID, Code: "F1", FloorNo: 1})
 
 	_ = svc.SaveSubMapLayout(ctx, sm.ID, SaveSubMapLayoutInput{
 		Nodes: []LayoutNodeInput{

@@ -76,12 +76,13 @@ export class WarehouseAccessRepository {
         const location = await this.database.location.findUnique({
           where: { id },
           select: {
+            warehouse_id: true,
             tower: { select: { warehouse_id: true } },
             node: { select: { warehouse_id: true } },
             zone: { select: { warehouse_id: true } },
           },
         });
-        return location?.tower?.warehouse_id ?? location?.node.warehouse_id ?? location?.zone.warehouse_id ?? null;
+        return location?.warehouse_id ?? location?.tower?.warehouse_id ?? location?.node?.warehouse_id ?? location?.zone?.warehouse_id ?? null;
       }
     }
   }

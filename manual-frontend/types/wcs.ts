@@ -57,7 +57,7 @@ export interface WcsMapVersion {
 export interface WcsSubMap {
   id: string;
   site_id: string;
-  area_id: string;
+  area_id?: string | null;
   map_version_id: string;
   code: string;
   floor_no: number;
@@ -235,7 +235,7 @@ export interface WcsUpsertAreaInput {
 }
 
 export interface WcsUpsertSubMapInput {
-  area_id: string;
+  area_id?: string | null;
   code: string;
   floor_no?: number;
   coordinate_system?: WcsCoordinateSystem;
@@ -275,6 +275,7 @@ export interface WcsLayoutEdgeInput {
 
 export interface WcsLayoutStationInput {
   code: string;
+  area_id?: string;
   node_code?: string;
   station_type: string;
   carry_mode?: string;
@@ -296,6 +297,7 @@ export interface WcsLayoutAccessPointInput {
 
 export interface WcsLayoutBindingInput {
   location_code: string;
+  area_id?: string;
   location_type: WcsLocationType;
   binding_type: WcsBindingType;
   physical_slot_ref: string;

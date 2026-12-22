@@ -34,6 +34,9 @@ export interface PlannerSlot {
   tower_id: string | null;
   side_code: string | null;
   level_number: number | null;
+  lane_code?: string | null;
+  depth_index?: number | null;
+  handoff_direction?: string | null;
   x: number;
   status: number;
   is_occupied: boolean;
@@ -135,17 +138,20 @@ export function buildTowerLanes(
     const tower = towerMap.get(slot.tower_id);
     if (!tower) continue;
 
-    // Physical lane side is determined by slot.x relative to tower.lifter_x
-    // (because side_code is per-column: 'A', 'B', 'C', 'D', not 'LEFT'/'RIGHT').
-    const side =
-      tower.lifter_x !== null
+    // Prefer WCS-synced lane_code & depth_index when available; fall back to Node.x relative to lifter_x for legacy WMS maps.
+    const explicitLane = (slot.lane_code || '').trim();
+    const side = explicitLane
+      ? (slot.side_code || '').trim().toUpperCase() || explicitLane
+      : tower.lifter_x !== null
         ? slot.x < tower.lifter_x
           ? 'LEFT'
           : 'RIGHT'
         : (slot.side_code || '').trim().toUpperCase();
     if (!side) continue;
 
-    const key = `${tower.id}:${slot.level_number}:${side}`;
+    const key = explicitLane
+      ? `${tower.id}:${explicitLane}`
+      : `${tower.id}:${slot.level_number}:${side}`;
     let entry = grouped.get(key);
     if (!entry) {
       entry = { tower, level: slot.level_number, side, slots: [] };
@@ -158,6 +164,9 @@ export function buildTowerLanes(
   for (const [key, entry] of grouped.entries()) {
     const lifterX = entry.tower.lifter_x;
     entry.slots.sort((a, b) => {
+      if (a.depth_index != null && b.depth_index != null && a.depth_index !== b.depth_index) {
+        return a.depth_index - b.depth_index;
+      }
       if (lifterX !== null) {
         const distA = Math.abs(a.x - lifterX);
         const distB = Math.abs(b.x - lifterX);

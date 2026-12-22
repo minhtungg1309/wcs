@@ -18,6 +18,8 @@ import { ZoneController } from './zones/zone.controller.js';
 import { NodeController } from './nodes/node.controller.js';
 import { LocationController } from './locations/location.controller.js';
 import { ZoneTypeController } from './zone-types/zone-type.controller.js';
+import { LogicalMapController } from './logical-map/logical-map.controller.js';
+import { LogicalMapService } from './logical-map/logical-map.service.js';
 
 @Module({
   imports: [PrismaModule],
@@ -29,6 +31,7 @@ import { ZoneTypeController } from './zone-types/zone-type.controller.js';
     NodeController,
     LocationController,
     ZoneTypeController,
+    LogicalMapController,
   ],
   providers: [
     TowerMapRepository,
@@ -39,6 +42,7 @@ import { ZoneTypeController } from './zone-types/zone-type.controller.js';
     NodeService,
     LocationService,
     WarehouseMapService,
+    LogicalMapService,
     { provide: WAREHOUSE_REPOSITORY, useClass: PrismaWarehouseRepository },
     WarehouseService,
   ],

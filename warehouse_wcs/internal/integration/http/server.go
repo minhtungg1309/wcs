@@ -19,6 +19,7 @@ import (
 type Options struct {
 	Mode          string
 	EnableSwagger bool
+	WMSWebhookURL string
 }
 
 type Server struct {
@@ -92,8 +93,10 @@ func (s *Server) Routes() http.Handler {
 		v1.POST("/map-versions/:version_id/traffic-zones", s.handleUpsertTrafficZone)
 		v1.DELETE("/traffic-zones/:zone_id", s.handleDeleteTrafficZone)
 
-		// Export Locations for WMS
+		// Export Locations & Map for WMS + Location Catalog Pairing
 		v1.GET("/sites/:site_id/locations/export", s.handleExportLocations)
+		v1.GET("/sites/:site_id/map/export", s.handleExportMap)
+		v1.POST("/sites/:site_id/location-catalog/sync", s.handleSyncLocationCatalog)
 
 		// Devices & Runtime
 		v1.GET("/sites/:site_id/devices", s.handleListDevices)

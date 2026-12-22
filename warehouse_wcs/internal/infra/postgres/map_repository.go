@@ -21,11 +21,12 @@ import (
 var _ ports.MapRepository = (*MapRepository)(nil)
 
 type MapRepository struct {
-	q *sqlcdb.Queries
+	pool *pgxpool.Pool
+	q    *sqlcdb.Queries
 }
 
 func NewMapRepository(pool *pgxpool.Pool) *MapRepository {
-	return &MapRepository{q: sqlcdb.New(pool)}
+	return &MapRepository{pool: pool, q: sqlcdb.New(pool)}
 }
 
 func mapPGError(err error) error {
@@ -222,7 +223,7 @@ func (r *MapRepository) UpsertSubMap(ctx context.Context, sm domain.SubMap) (dom
 	row, err := queriesFor(ctx, r.q).UpsertSubMap(ctx, sqlcdb.UpsertSubMapParams{
 		ID:               sm.ID,
 		SiteID:           sm.SiteID,
-		AreaID:           sm.AreaID,
+		AreaID:           toNullUUID(sm.AreaID),
 		MapVersionID:     sm.MapVersionID,
 		Code:             sm.Code,
 		FloorNo:          int32(sm.FloorNo),
@@ -473,6 +474,95 @@ func (r *MapRepository) DeleteTrafficZone(ctx context.Context, id uuid.UUID) err
 // LOCATION BINDINGS & ACCESS POINTS
 // -----------------------------------------------------------------------------
 
+// -----------------------------------------------------------------------------
+// LOCATION CATALOG & BINDINGS
+// -----------------------------------------------------------------------------
+
+func (r *MapRepository) UpsertLocationCatalog(ctx context.Context, cat domain.LocationCatalog) (domain.LocationCatalog, error) {
+	if cat.ID == uuid.Nil {
+		cat.ID = uuid.New()
+	}
+	const query = `
+INSERT INTO wcs.location_catalog (
+	id, site_id, external_location_id, location_code, location_type, wms_enabled, catalog_revision, metadata, synced_at
+) VALUES (
+	$1, $2, $3, $4, $5, $6, $7, $8, NOW()
+)
+ON CONFLICT (site_id, external_location_id) DO UPDATE SET
+	location_code    = EXCLUDED.location_code,
+	location_type    = EXCLUDED.location_type,
+	wms_enabled      = EXCLUDED.wms_enabled,
+	catalog_revision = EXCLUDED.catalog_revision,
+	metadata         = EXCLUDED.metadata,
+	synced_at        = NOW()
+RETURNING id, site_id, external_location_id, location_code, location_type, wms_enabled, catalog_revision, metadata, synced_at`
+
+	var row pgx.Row
+	if tx, ok := txFromContext(ctx); ok {
+		row = tx.QueryRow(ctx, query, cat.ID, cat.SiteID, cat.ExternalLocationID, cat.LocationCode, string(cat.LocationType), cat.WMSEnabled, cat.CatalogRevision, jsonOrEmpty(cat.Metadata))
+	} else {
+		row = r.pool.QueryRow(ctx, query, cat.ID, cat.SiteID, cat.ExternalLocationID, cat.LocationCode, string(cat.LocationType), cat.WMSEnabled, cat.CatalogRevision, jsonOrEmpty(cat.Metadata))
+	}
+
+	var out domain.LocationCatalog
+	var locType string
+	var meta []byte
+	if err := row.Scan(&out.ID, &out.SiteID, &out.ExternalLocationID, &out.LocationCode, &locType, &out.WMSEnabled, &out.CatalogRevision, &meta, &out.SyncedAt); err != nil {
+		return domain.LocationCatalog{}, mapPGError(err)
+	}
+	out.LocationType = domain.LocationType(locType)
+	out.Metadata = meta
+	return out, nil
+}
+
+func (r *MapRepository) PairLocationBindingsByCatalog(ctx context.Context, siteID, catalogID uuid.UUID, externalLocationID, locationCode string, physicalSlotRef *string) (int64, error) {
+	const clearStale = `
+UPDATE wcs.location_bindings
+SET catalog_id = NULL, external_location_id = NULL, updated_at = NOW()
+WHERE site_id = $1
+  AND external_location_id = $2
+  AND location_code <> $3
+  AND ($4::text IS NULL OR physical_slot_ref <> $4::text)`
+
+	const pairSQL = `
+UPDATE wcs.location_bindings lb
+SET catalog_id = $2,
+    external_location_id = $3,
+    updated_at = NOW()
+FROM wcs.map_versions mv
+WHERE lb.map_version_id = mv.id
+  AND lb.site_id = $1
+  AND mv.status IN ('DRAFT', 'PUBLISHED')
+  AND (
+    ($5::text IS NOT NULL AND $5::text <> '' AND lb.physical_slot_ref = $5::text)
+    OR lb.location_code = $4
+  )`
+
+	var physArg any
+	if physicalSlotRef != nil && *physicalSlotRef != "" {
+		physArg = *physicalSlotRef
+	}
+
+	if tx, ok := txFromContext(ctx); ok {
+		if _, err := tx.Exec(ctx, clearStale, siteID, externalLocationID, locationCode, physArg); err != nil {
+			return 0, mapPGError(err)
+		}
+		tag, err := tx.Exec(ctx, pairSQL, siteID, catalogID, externalLocationID, locationCode, physArg)
+		if err != nil {
+			return 0, mapPGError(err)
+		}
+		return tag.RowsAffected(), nil
+	}
+	if _, err := r.pool.Exec(ctx, clearStale, siteID, externalLocationID, locationCode, physArg); err != nil {
+		return 0, mapPGError(err)
+	}
+	tag, err := r.pool.Exec(ctx, pairSQL, siteID, catalogID, externalLocationID, locationCode, physArg)
+	if err != nil {
+		return 0, mapPGError(err)
+	}
+	return tag.RowsAffected(), nil
+}
+
 func (r *MapRepository) UpsertLocationBinding(ctx context.Context, b domain.LocationBinding) (domain.LocationBinding, error) {
 	row, err := queriesFor(ctx, r.q).UpsertLocationBinding(ctx, sqlcdb.UpsertLocationBindingParams{
 		ID:                 b.ID,
@@ -601,7 +691,7 @@ func toDomainSubMap(row sqlcdb.WcsSubMap) domain.SubMap {
 	return domain.SubMap{
 		ID:               row.ID,
 		SiteID:           row.SiteID,
-		AreaID:           row.AreaID,
+		AreaID:           nullUUIDPtr(row.AreaID),
 		MapVersionID:     row.MapVersionID,
 		Code:             row.Code,
 		FloorNo:          int(row.FloorNo),

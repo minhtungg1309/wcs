@@ -1,8 +1,23 @@
+export interface WcsMapSyncInfo {
+  id: string;
+  warehouse_id: string;
+  wcs_site_id: string;
+  synced_revision: number;
+  status: "PENDING" | "SYNCING" | "SYNCED" | "CONFLICT" | "FAILED" | string;
+  last_synced_at?: string | null;
+  error_message?: string | null;
+  conflict_details?: any;
+}
+
 export interface Warehouse {
   id: string;
   code: string;
   name: string;
   warehouse_type: "AUTOMATED" | "MANUAL";
+  map_source?: "WMS" | "WCS";
+  wcs_site_id?: string | null;
+  map_revision?: number | null;
+  wcs_map_sync?: WcsMapSyncInfo | null;
   total_position?: number;
   is_deleted?: boolean;
   created_at?: string;
@@ -30,6 +45,5 @@ export interface Tower {
   is_deleted?: boolean;
   created_by?: string;
   updated_by?: string;
-  plc_ip_address?: string | null;
   max_capacity_kg?: number | null;
 }

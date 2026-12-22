@@ -128,17 +128,6 @@ export class TowerMapItemDto {
   status?: string;
 
   @ApiPropertyOptional({
-    example: '192.168.1.10',
-    description: 'Địa chỉ IP PLC điều khiển tháp',
-    nullable: true,
-    maxLength: 50,
-  })
-  @IsOptional()
-  @IsString()
-  @MaxLength(50)
-  plc_ip_address?: string | null;
-
-  @ApiPropertyOptional({
     example: 50000,
     description: 'Tải trọng tối đa của tháp (kg)',
     nullable: true,

@@ -203,6 +203,9 @@ model Warehouse {
   code           String    @unique @db.VarChar(100)
   name           String    @db.VarChar(255)
   warehouse_type String    @default("MANUAL") @db.VarChar(32)    // MANUAL | AUTOMATED
+  map_source     String    @default("WMS") @map("map_source") @db.VarChar(16) // WMS | WCS
+  wcs_site_id    String?   @unique @map("wcs_site_id") @db.VarChar(128)
+  map_revision   Int?      @map("map_revision") @db.Integer
   number_tower   Int       @default(0) @db.SmallInt              // Chỉ đếm các Tower vật lý thực sự
   total_position Int       @default(0) @db.Integer               // Tổng số Location đang hoạt động
   is_deleted     Boolean   @default(false) @map("is_deleted")
@@ -211,11 +214,12 @@ model Warehouse {
   created_by     String?   @map("created_by") @db.VarChar(255)
   updated_by     String?   @map("updated_by") @db.VarChar(255)
 
-  elevation          WarehouseElevation?
-  towers             Tower[]
-  zones              Zone[]
-  nodes              Node[]
-  locations          Location[]
+  elevation              WarehouseElevation?
+  wcs_map_sync           WcsMapSync?
+  towers                 Tower[]
+  zones                  Zone[]
+  nodes                  Node[]
+  locations              Location[]
   trays                  Tray[]
   jobs                   Job[]
   orders                 Order[]
@@ -224,6 +228,25 @@ model Warehouse {
 
   @@index([is_deleted])
   @@map("warehouses")
+}
+
+/// Theo dõi trạng thái đồng bộ bản đồ từ Go WCS cho từng kho
+model WcsMapSync {
+  id               String    @id @default(uuid())
+  warehouse_id     String    @unique @map("warehouse_id") @db.VarChar(255)
+  wcs_site_id      String    @map("wcs_site_id") @db.VarChar(128)
+  synced_revision  Int       @default(0) @map("synced_revision") @db.Integer
+  status           String    @default("PENDING") @db.VarChar(32) // PENDING | SYNCING | SYNCED | CONFLICT | FAILED
+  last_synced_at   DateTime? @map("last_synced_at")
+  error_message    String?   @map("error_message") @db.Text
+  conflict_details Json?     @map("conflict_details") @db.JsonB
+  created_at       DateTime  @default(now()) @map("created_at")
+  updated_at       DateTime  @updatedAt @map("updated_at")
+
+  warehouse Warehouse @relation(fields: [warehouse_id], references: [id], onDelete: Cascade)
+
+  @@index([wcs_site_id])
+  @@map("wcs_map_syncs")
 }
 
 /// Lưới 2D chung duy nhất cho toàn kho (Tower đứng từ dưới lên + Mặt sàn).
@@ -247,12 +270,14 @@ model Tower {
   warehouse_id    String    @map("warehouse_id")
   tower_order     Int?      @default(1) @db.Integer
   status          String    @default("NEW") @db.VarChar(32)      // NEW | ACTIVE | INACTIVE
+  source          String    @default("WMS") @db.VarChar(16)      // WMS | WCS
+  wcs_area_id     String?   @map("wcs_area_id") @db.VarChar(128)
+  map_revision    Int?      @map("map_revision") @db.Integer
   is_deleted      Boolean   @default(false) @map("is_deleted")
   created_at      DateTime? @default(now()) @map("created_at")
   updated_at      DateTime? @updatedAt @map("updated_at")
   created_by      String?   @map("created_by") @db.VarChar(255)
   updated_by      String?   @map("updated_by") @db.VarChar(255)
-  plc_ip_address  String?   @map("plc_ip_address") @db.VarChar(50)
   max_capacity_kg Decimal?  @map("max_capacity_kg") @db.Decimal(12, 2)
 
   warehouse Warehouse  @relation(fields: [warehouse_id], references: [id], onDelete: Cascade)
@@ -262,6 +287,7 @@ model Tower {
 
   @@unique([warehouse_id, id])
   @@index([warehouse_id, is_deleted])
+  @@index([warehouse_id, wcs_area_id])
   @@map("towers")
 }
 
@@ -313,50 +339,33 @@ model Zone {
   @@map("zones")
 }
 
-model Direction_group {
-  id            String    @id @default(uuid())
-  code          String    @unique @map("code") @db.VarChar(100)
-  name          String    @db.VarChar(255)
-  neighbor_mask String?   @db.VarChar(255)
-  image         String?   @db.VarChar(255)
-  description   String?   @db.Text
-  created_at    DateTime? @default(now()) @map("created_at")
-  updated_at    DateTime? @updatedAt @map("updated_at")
-
-  nodes Node[]
-
-  @@map("direction_groups")
-}
-
 /// Ô tọa độ (x, y) trên lưới kho: TOWER (tower_id != null) hoặc FLOOR (tower_id = null).
 model Node {
-  id                 String    @id @default(uuid())
-  warehouse_id       String    @map("warehouse_id") @db.VarChar(255)
-  tower_id           String?   @map("tower_id") @db.VarChar(255)
-  node_type          String    @default("TOWER") @db.VarChar(32) @map("node_type") // TOWER | FLOOR
-  point_type         String?   @map("point_type") @db.VarChar(32) // STORAGE | LIFTER | HANDOFF | ROUTE | WAIT
-  zone_id            String?   @map("zone_id")
-  direction_group_id String?   @map("direction_group_id")
-  code               String    @db.VarChar(100)
-  name               String    @db.VarChar(255)
-  x                  Int       @db.Integer
-  y                  Int       @db.Integer
-  is_storage         Boolean   @default(false) @map("is_storage")
-  side_code          String?   @db.VarChar(32)
-  level_number       Int?      @db.Integer
-  qrcode             String?   @db.VarChar(255)
-  value              Json?     @db.JsonB
-  is_deleted         Boolean   @default(false) @map("is_deleted")
-  created_at         DateTime? @default(now()) @map("created_at")
-  updated_at         DateTime? @updatedAt @map("updated_at")
-  created_by         String?   @map("created_by") @db.VarChar(255)
-  updated_by         String?   @map("updated_by") @db.VarChar(255)
+  id           String    @id @default(uuid())
+  warehouse_id String    @map("warehouse_id") @db.VarChar(255)
+  tower_id     String?   @map("tower_id") @db.VarChar(255)
+  node_type    String    @default("TOWER") @db.VarChar(32) @map("node_type") // TOWER | FLOOR
+  point_type   String?   @map("point_type") @db.VarChar(32) // STORAGE | LIFTER | HANDOFF | ROUTE | WAIT
+  zone_id      String?   @map("zone_id")
+  code         String    @db.VarChar(100)
+  name         String    @db.VarChar(255)
+  x            Int       @db.Integer
+  y            Int       @db.Integer
+  is_storage   Boolean   @default(false) @map("is_storage")
+  side_code    String?   @db.VarChar(32)
+  level_number Int?      @db.Integer
+  qrcode       String?   @db.VarChar(255)
+  value        Json?     @db.JsonB
+  is_deleted   Boolean   @default(false) @map("is_deleted")
+  created_at   DateTime? @default(now()) @map("created_at")
+  updated_at   DateTime? @updatedAt @map("updated_at")
+  created_by   String?   @map("created_by") @db.VarChar(255)
+  updated_by   String?   @map("updated_by") @db.VarChar(255)
 
-  warehouse       Warehouse        @relation(fields: [warehouse_id], references: [id], onDelete: Cascade)
-  tower           Tower?           @relation(fields: [tower_id], references: [id], onDelete: Cascade)
-  zone            Zone?            @relation(fields: [zone_id], references: [id], onDelete: SetNull)
-  direction_group Direction_group? @relation(fields: [direction_group_id], references: [id], onDelete: SetNull)
-  location        Location?
+  warehouse Warehouse @relation(fields: [warehouse_id], references: [id], onDelete: Cascade)
+  tower     Tower?    @relation(fields: [tower_id], references: [id], onDelete: Cascade)
+  zone      Zone?     @relation(fields: [zone_id], references: [id], onDelete: SetNull)
+  location  Location?
 
   @@index([warehouse_id, node_type, is_deleted])
   @@index([tower_id, is_deleted])
@@ -366,32 +375,41 @@ model Node {
   @@map("nodes")
 }
 
-/// Vị trí lưu trữ thực tế (1-1 với Node): TOWER (STORAGE) hoặc FLOOR (TEMPORARY).
+/// Vị trí lưu trữ thực tế: TOWER (STORAGE | BUFFER | HANDOFF) hoặc FLOOR (TEMPORARY).
+/// Khi source = WCS, node_id và zone_id là NULL (bản đồ kỹ thuật thuộc Go WCS).
 model Location {
-  id             String    @id @default(uuid())
-  warehouse_id   String    @map("warehouse_id") @db.VarChar(255)
-  location_scope String    @default("TOWER") @map("location_scope") @db.VarChar(32) // TOWER | FLOOR
-  tower_id       String?   @map("tower_id") @db.VarChar(255)
-  zone_id        String    @map("zone_id")
-  node_id        String    @unique @map("node_id")
-  code           String    @db.VarChar(100)
-  name           String?   @db.VarChar(255)
-  location_type  String    @default("STORAGE") @map("location_type") @db.VarChar(32) // STORAGE | TEMPORARY
-  side_code      String?   @db.VarChar(32)
-  level_number   Int?      @db.Integer
-  qrcode         String?   @db.VarChar(255)
-  status         Int       @default(1) @db.SmallInt
-  is_occupied    Boolean   @default(false) @map("is_occupied")
-  is_deleted     Boolean   @default(false) @map("is_deleted")
-  created_at     DateTime? @default(now()) @map("created_at")
-  updated_at     DateTime? @updatedAt @map("updated_at")
-  created_by     String?   @map("created_by") @db.VarChar(255)
-  updated_by     String?   @map("updated_by") @db.VarChar(255)
+  id                String    @id @default(uuid())
+  warehouse_id      String    @map("warehouse_id") @db.VarChar(255)
+  location_scope    String    @default("TOWER") @map("location_scope") @db.VarChar(32) // TOWER | FLOOR
+  tower_id          String?   @map("tower_id") @db.VarChar(255)
+  zone_id           String?   @map("zone_id")
+  node_id           String?   @unique @map("node_id")
+  code              String    @db.VarChar(100)
+  name              String?   @db.VarChar(255)
+  location_type     String    @default("STORAGE") @map("location_type") @db.VarChar(32) // STORAGE | TEMPORARY | BUFFER | HANDOFF
+  side_code         String?   @db.VarChar(32)
+  level_number      Int?      @db.Integer
+  lane_code         String?   @map("lane_code") @db.VarChar(100)
+  depth_index       Int?      @map("depth_index") @db.SmallInt
+  handoff_direction String?   @map("handoff_direction") @db.VarChar(16) // INOUT | INBOUND | OUTBOUND
+  display_x         Int?      @map("display_x") @db.Integer             // Tọa độ hiển thị tương đối X (Logical Map)
+  display_y         Int?      @map("display_y") @db.Integer             // Tọa độ hiển thị tương đối Y (Logical Map)
+  source            String    @default("WMS") @db.VarChar(16)           // WMS | WCS
+  wcs_location_id   String?   @map("wcs_location_id") @db.VarChar(128)  // Stable WCS physical_slot_ref
+  map_revision      Int?      @map("map_revision") @db.Integer
+  qrcode            String?   @db.VarChar(255)
+  status            Int       @default(1) @db.SmallInt
+  is_occupied       Boolean   @default(false) @map("is_occupied")
+  is_deleted        Boolean   @default(false) @map("is_deleted")
+  created_at        DateTime? @default(now()) @map("created_at")
+  updated_at        DateTime? @updatedAt @map("updated_at")
+  created_by        String?   @map("created_by") @db.VarChar(255)
+  updated_by        String?   @map("updated_by") @db.VarChar(255)
 
   warehouse      Warehouse       @relation(fields: [warehouse_id], references: [id], onDelete: Cascade)
   tower          Tower?          @relation(fields: [tower_id], references: [id], onDelete: Cascade)
-  zone           Zone            @relation(fields: [zone_id], references: [id], onDelete: Cascade)
-  node           Node            @relation(fields: [node_id], references: [id], onDelete: Cascade)
+  zone           Zone?           @relation(fields: [zone_id], references: [id], onDelete: SetNull)
+  node           Node?           @relation(fields: [node_id], references: [id], onDelete: SetNull)
   tray           Tray?           @relation("StorageLocation")
   waiting_tray   Tray?           @relation("InboundHandoff")
   from_movements Tray_movement[] @relation("MovementFromLocation")
@@ -400,6 +418,7 @@ model Location {
   to_jobs        Job[]           @relation("JobToLocation")
 
   @@index([warehouse_id, location_scope, is_deleted, status, is_occupied])
+  @@index([warehouse_id, wcs_location_id])
   @@index([tower_id, is_deleted])
   @@index([zone_id])
   @@index([code])

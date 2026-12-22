@@ -136,7 +136,7 @@ type WcsStation struct {
 type WcsSubMap struct {
 	ID               uuid.UUID          `json:"id"`
 	SiteID           uuid.UUID          `json:"site_id"`
-	AreaID           uuid.UUID          `json:"area_id"`
+	AreaID           uuid.NullUUID      `json:"area_id"`
 	MapVersionID     uuid.UUID          `json:"map_version_id"`
 	Code             string             `json:"code"`
 	FloorNo          int32              `json:"floor_no"`

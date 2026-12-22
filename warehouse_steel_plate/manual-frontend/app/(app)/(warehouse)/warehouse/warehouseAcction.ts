@@ -10,6 +10,8 @@ export interface WareHouseProps {
   number_tower?: number;
   total_position?: number;
   warehouse_type: "AUTOMATED" | "MANUAL";
+  map_source?: "WMS" | "WCS";
+  wcs_site_id?: string;
 }
 export interface TowerProps {
   name: string;
@@ -18,7 +20,6 @@ export interface TowerProps {
   tower_order: number;
   id: string;
   status?: string;
-  plc_ip_address?: string | null;
   max_capacity_kg?: number | null;
   isNew?: boolean;
   isModified?: boolean;
@@ -390,3 +391,116 @@ export async function saveTowerPosition(id: string, locationId: string, data: { 
 export async function saveTowerNode(id: string, nodeId: string, data: {
   name?: string; qrcode?: string; value?: string; directions?: string[]; side_code?: string; level_number?: number;
 }) { return towerMapRequest(id, `/nodes/${nodeId}`, data); }
+
+// ==========================================
+// WCS INTEGRATION (MAP SYNC FROM GO WCS)
+// ==========================================
+
+export async function listWcsIntegrationSites() {
+  try {
+    return await api(`/wcs-integration/sites`, {
+      method: "GET",
+      headers: { "Content-Type": "application/json" },
+      next: { revalidate: 0 },
+    });
+  } catch (error: any) {
+    if (error?.digest?.startsWith("NEXT_REDIRECT")) throw error;
+    return { error: error?.message || "Không thể tải danh sách Site WCS." };
+  }
+}
+
+export async function linkWarehouseToWcs(warehouseId: string, wcsSiteId?: string) {
+  try {
+    const res = await api(`/wcs-integration/warehouses/${warehouseId}/link`, {
+      method: "POST",
+      body: JSON.stringify(wcsSiteId ? { wcs_site_id: wcsSiteId } : {}),
+      headers: { "Content-Type": "application/json" },
+    });
+    revalidateTag("warehouse", "max");
+    return res;
+  } catch (error: any) {
+    if (error?.digest?.startsWith("NEXT_REDIRECT")) throw error;
+    return { error: error?.message || "Không thể liên kết Site WCS." };
+  }
+}
+
+export async function getWarehouseWcsSyncStatus(warehouseId: string) {
+  try {
+    return await api(`/wcs-integration/warehouses/${warehouseId}/status`, {
+      method: "GET",
+      headers: { "Content-Type": "application/json" },
+      next: { revalidate: 0 },
+    });
+  } catch (error: any) {
+    if (error?.digest?.startsWith("NEXT_REDIRECT")) throw error;
+    return { error: error?.message || "Không thể kiểm tra trạng thái đồng bộ WCS." };
+  }
+}
+
+export async function previewWarehouseWcsSync(warehouseId: string, wcsSiteId?: string) {
+  try {
+    const qs = wcsSiteId ? `?wcs_site_id=${encodeURIComponent(wcsSiteId)}` : "";
+    return await api(`/wcs-integration/warehouses/${warehouseId}/preview${qs}`, {
+      method: "GET",
+      headers: { "Content-Type": "application/json" },
+      next: { revalidate: 0 },
+    });
+  } catch (error: any) {
+    if (error?.digest?.startsWith("NEXT_REDIRECT")) throw error;
+    return { error: error?.message || "Không thể xem trước thay đổi từ WCS." };
+  }
+}
+
+export async function syncWarehouseFromWcs(warehouseId: string, wcsSiteId?: string) {
+  try {
+    const res = await api(`/wcs-integration/warehouses/${warehouseId}/sync`, {
+      method: "POST",
+      body: JSON.stringify(wcsSiteId ? { wcs_site_id: wcsSiteId } : {}),
+      headers: { "Content-Type": "application/json" },
+    });
+    revalidateTag("warehouse", "max");
+    return res;
+  } catch (error: any) {
+    if (error?.digest?.startsWith("NEXT_REDIRECT")) throw error;
+    return { error: error?.message || "Đồng bộ bản đồ từ WCS thất bại." };
+  }
+}
+
+export async function getWarehouseLocationsList(warehouseId: string) {
+  try {
+    return await api(`/warehouse/${warehouseId}/locations?page=1&limit=1000`, {
+      method: "GET",
+      headers: { "Content-Type": "application/json" },
+      next: { revalidate: 0 },
+    });
+  } catch (error: any) {
+    if (error?.digest?.startsWith("NEXT_REDIRECT")) throw error;
+    return { error: error?.message || "Không thể tải danh sách vị trí." };
+  }
+}
+
+export async function getWarehouseLogicalMap(warehouseId: string) {
+  try {
+    return await api(`/warehouse/${warehouseId}/logical-map`, {
+      method: "GET",
+      headers: { "Content-Type": "application/json" },
+      next: { revalidate: 0 },
+    });
+  } catch (error: any) {
+    if (error?.digest?.startsWith("NEXT_REDIRECT")) throw error;
+    return { error: error?.message || "Không thể tải bản đồ nghiệp vụ." };
+  }
+}
+
+export async function getWarehouseWcsRuntime(warehouseId: string) {
+  try {
+    return await api(`/wcs-integration/warehouses/${warehouseId}/runtime`, {
+      method: "GET",
+      headers: { "Content-Type": "application/json" },
+      next: { revalidate: 0 },
+    });
+  } catch (error: any) {
+    if (error?.digest?.startsWith("NEXT_REDIRECT")) throw error;
+    return { connected: false, error: error?.message || "Không thể tải trạng thái thiết bị WCS." };
+  }
+}

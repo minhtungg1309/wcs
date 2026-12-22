@@ -10,7 +10,6 @@ import type {
   TowerRecord,
   ZoneTypeRecord,
   ZoneRecord,
-  DirectionGroupRecord,
   NodeRecord,
   LocationRecord,
 } from '../../../shared/types/persistence-records.js';
@@ -34,10 +33,17 @@ export class PrismaWarehouseRepository implements WarehouseRepository {
 
   constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
   async findWarehouses(): Promise<({ towers: TowerRecord[] } & WarehouseRecord)[]> {
-    return this.prisma.warehouse.findMany({ where: { is_deleted: false }, include: { towers: { where: { is_deleted: false } } }, orderBy: { created_at: 'desc' } });
+    return this.prisma.warehouse.findMany({
+      where: { is_deleted: false },
+      include: { towers: { where: { is_deleted: false } }, wcs_map_sync: true },
+      orderBy: { created_at: 'desc' },
+    });
   }
   async findWarehouseDetails(id: string): Promise<({ towers: TowerRecord[] } & WarehouseRecord) | null> {
-    return this.prisma.warehouse.findUnique({ where: { id }, include: { towers: { where: { is_deleted: false } } } });
+    return this.prisma.warehouse.findUnique({
+      where: { id },
+      include: { towers: { where: { is_deleted: false } }, wcs_map_sync: true },
+    });
   }
   async findWarehouseByCodeForCreate(
     dto: CreateWarehouseDto,
@@ -46,12 +52,15 @@ export class PrismaWarehouseRepository implements WarehouseRepository {
   }
 
   async createWarehouse(dto: CreateWarehouseDto): Promise<WarehouseRecord> {
+    const mapSource = dto.map_source === 'WCS' ? 'WCS' : 'WMS';
     return this.prisma.warehouse.create({
       data: {
         code: dto.code,
         name: dto.name,
-        warehouse_type: dto.warehouse_type || 'MANUAL',
-        number_tower: dto.number_tower ?? 0,
+        warehouse_type: dto.warehouse_type || (mapSource === 'WCS' ? 'AUTOMATED' : 'MANUAL'),
+        map_source: mapSource,
+        wcs_site_id: dto.wcs_site_id || null,
+        number_tower: mapSource === 'WCS' ? 0 : (dto.number_tower ?? 0),
         total_position: dto.total_position ?? 0,
       },
     });
@@ -115,7 +124,6 @@ export class PrismaWarehouseRepository implements WarehouseRepository {
         code: t.code,
         ...(t.tower_order !== undefined ? { tower_order: t.tower_order } : {}),
         ...(t.status !== undefined ? { status: t.status } : {}),
-        ...(t.plc_ip_address !== undefined ? { plc_ip_address: t.plc_ip_address } : {}),
         ...(t.max_capacity_kg !== undefined ? { max_capacity_kg: t.max_capacity_kg } : {}),
         is_deleted: false,
       },
@@ -134,7 +142,6 @@ export class PrismaWarehouseRepository implements WarehouseRepository {
         code: t.code,
         ...(t.tower_order !== undefined ? { tower_order: t.tower_order } : {}),
         ...(t.status !== undefined ? { status: t.status } : {}),
-        ...(t.plc_ip_address !== undefined ? { plc_ip_address: t.plc_ip_address } : {}),
         ...(t.max_capacity_kg !== undefined ? { max_capacity_kg: t.max_capacity_kg } : {}),
       },
     });
@@ -216,7 +223,6 @@ export class PrismaWarehouseRepository implements WarehouseRepository {
         zone_type: true,
         nodes: {
           where: { is_deleted: false },
-          include: { direction_group: true },
         },
       },
       orderBy: { created_at: 'asc' },
@@ -238,27 +244,8 @@ export class PrismaWarehouseRepository implements WarehouseRepository {
       take: pageSize,
       include: {
         zone: true,
-        direction_group: true,
       },
       orderBy: [{ y: 'asc' }, { x: 'asc' }],
-    });
-  }
-
-  async findDirectionGroupByMask(
-    mask: string,
-  ): Promise<DirectionGroupRecord | null> {
-    return this.prisma.direction_group.findFirst({
-      where: { neighbor_mask: mask },
-    });
-  }
-
-  async createDirectionGroup(mask: string): Promise<DirectionGroupRecord> {
-    return this.prisma.direction_group.create({
-      data: {
-        code: `DIR-${mask}`,
-        name: `Hướng ${mask}`,
-        neighbor_mask: mask,
-      },
     });
   }
 
@@ -310,7 +297,7 @@ export class PrismaWarehouseRepository implements WarehouseRepository {
     where: import('../../../generated/prisma-client/index.js').Prisma.LocationWhereInput,
     skip: number,
     limit: number,
-  ): Promise<({ zone: ZoneRecord; node: NodeRecord } & LocationRecord)[]> {
+  ): Promise<({ zone: ZoneRecord | null; node: NodeRecord | null } & LocationRecord)[]> {
     return this.prisma.location.findMany({
       where,
       skip,
@@ -376,7 +363,8 @@ export class PrismaWarehouseRepository implements WarehouseRepository {
       status?: number | undefined;
       is_occupied?: boolean | undefined;
     },
-  ): Promise<NodeRecord> {
+  ): Promise<NodeRecord | null> {
+    if (!loc.node_id) return null;
     return this.prisma.node.update({
       where: { id: loc.node_id },
       data: { name: data.name },

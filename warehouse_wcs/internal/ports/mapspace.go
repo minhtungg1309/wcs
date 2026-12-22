@@ -60,7 +60,9 @@ type MapRepository interface {
 	ListTrafficZonesByVersion(ctx context.Context, mapVersionID uuid.UUID) ([]domain.TrafficZone, error)
 	DeleteTrafficZone(ctx context.Context, id uuid.UUID) error
 
-	// Location Bindings & Access Points
+	// Location Catalog & Bindings
+	UpsertLocationCatalog(ctx context.Context, cat domain.LocationCatalog) (domain.LocationCatalog, error)
+	PairLocationBindingsByCatalog(ctx context.Context, siteID, catalogID uuid.UUID, externalLocationID, locationCode string, physicalSlotRef *string) (int64, error)
 	UpsertLocationBinding(ctx context.Context, b domain.LocationBinding) (domain.LocationBinding, error)
 	ListLocationBindingsByVersion(ctx context.Context, mapVersionID uuid.UUID) ([]domain.LocationBinding, error)
 	DeleteLocationBindingByID(ctx context.Context, id uuid.UUID) error

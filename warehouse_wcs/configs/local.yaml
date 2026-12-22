@@ -46,3 +46,6 @@ engine:
 
 gateway:
   simulation_endpoint: "127.0.0.1:9096"
+
+wms:
+  webhook_url: "http://localhost:3210/api/wcs-integration/webhook/map-published"

@@ -257,7 +257,55 @@ func (s *Service) DeleteDevice(ctx context.Context, siteID, deviceID uuid.UUID) 
 	return s.execRepo.DeleteDevice(ctx, siteID, deviceID)
 }
 
-func (s *Service) Select(ctx context.Context, siteID, areaID uuid.UUID, jobEnv string, preferCarrier bool) (domain.Device, ports.DeviceAdapter, error) {
+func deviceServedStations(dev domain.Device) []string {
+	if len(dev.Config) == 0 {
+		return nil
+	}
+	var cfg struct {
+		ServedStationCodes []string `json:"served_station_codes"`
+		StationCodes       []string `json:"station_codes"`
+		StationCode        string   `json:"station_code"`
+		HomeStationCode    string   `json:"home_station_code"`
+	}
+	if err := json.Unmarshal(dev.Config, &cfg); err != nil {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	var out []string
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			return
+		}
+		if _, ok := seen[s]; !ok {
+			seen[s] = struct{}{}
+			out = append(out, s)
+		}
+	}
+	for _, c := range cfg.ServedStationCodes {
+		add(c)
+	}
+	for _, c := range cfg.StationCodes {
+		add(c)
+	}
+	add(cfg.StationCode)
+	add(cfg.HomeStationCode)
+	return out
+}
+
+func deviceServesAnyStation(dev domain.Device, stationSet map[string]struct{}) bool {
+	if len(stationSet) == 0 {
+		return false
+	}
+	for _, code := range deviceServedStations(dev) {
+		if _, ok := stationSet[code]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) Select(ctx context.Context, siteID, areaID uuid.UUID, jobEnv string, preferCarrier bool, stationCodes ...string) (domain.Device, ports.DeviceAdapter, error) {
 	expectedMode := "REAL"
 	if jobEnv == "SIMULATION" {
 		expectedMode = "SIM"
@@ -271,6 +319,40 @@ func (s *Service) Select(ctx context.Context, siteID, areaID uuid.UUID, jobEnv s
 	if err != nil {
 		return domain.Device{}, nil, err
 	}
+
+	// Priority 1: Match device explicitly bound to any candidate station/shaft (e.g. C2 -> Lifter M1, J2 -> Lifter M2),
+	// independent of operational area so multiple lifters can share one floor/area map.
+	if len(stationCodes) > 0 {
+		stationSet := make(map[string]struct{}, len(stationCodes))
+		for _, code := range stationCodes {
+			code = strings.TrimSpace(code)
+			if code != "" {
+				stationSet[code] = struct{}{}
+			}
+		}
+		var stationMatched bool
+		for _, entry := range devs {
+			dev := entry.Device
+			if dev.Mode != expectedMode || dev.DeviceClass != desiredClass {
+				continue
+			}
+			if !deviceServesAnyStation(dev, stationSet) {
+				continue
+			}
+			stationMatched = true
+			if !dev.IsEnabled {
+				continue
+			}
+			if adapter, err := s.adapters.Resolve(dev, jobEnv); err == nil {
+				return dev, adapter, nil
+			}
+		}
+		if stationMatched {
+			return domain.Device{}, nil, fmt.Errorf("no valid Gateway connection for %s serving stations %v", desiredClass, stationCodes)
+		}
+	}
+
+	// Priority 2: Fallback to area-level selection (legacy / unmapped devices).
 	var matching bool
 	for _, entry := range devs {
 		dev := entry.Device

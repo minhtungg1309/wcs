@@ -35,7 +35,7 @@ export class ZoneService {
         x: n.x,
         y: n.y,
         qrcode: n.qrcode || '',
-        ...readDirections(n.direction_group?.neighbor_mask),
+        ...readDirections(null),
         node_type: n.node_type,
         point_type: n.point_type,
         tower_id: n.tower_id,

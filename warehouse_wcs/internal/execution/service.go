@@ -437,7 +437,14 @@ func (s *Service) runExecution(job domain.ExecutionJob, moves []domain.Execution
 			targetAreaID = toB.AreaID
 		}
 
-		device, adapter, err := s.devices.Select(ctx, job.SiteID, targetAreaID, job.Environment, preferCarrier)
+		// Resolve station/shaft codes serving this movement (e.g. C2 -> ST-M1-LIFTER-L01..L06)
+		// so the exact lifter bound to that shaft is selected even when multiple towers share one area.
+		stationCodes := cm.ResolveServedStationCodes(fromB.ID)
+		if len(stationCodes) == 0 {
+			stationCodes = cm.ResolveServedStationCodes(toB.ID)
+		}
+
+		device, adapter, err := s.devices.Select(ctx, job.SiteID, targetAreaID, job.Environment, preferCarrier, stationCodes...)
 		if err != nil {
 			failJob("NO_ELIGIBLE_DEVICE", err.Error(), "")
 			return

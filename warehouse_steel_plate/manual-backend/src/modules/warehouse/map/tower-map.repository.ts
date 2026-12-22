@@ -119,13 +119,13 @@ export class TowerMapRepository {
         include: {
           nodes: {
             where: { is_deleted: false, node_type: 'TOWER' },
-            include: { direction_group: true, location: true },
+            include: { location: true },
           },
         },
       }),
       this.db.node.findMany({
         where: { warehouse_id: warehouseId, node_type: 'FLOOR', is_deleted: false },
-        include: { direction_group: true, location: true },
+        include: { location: true },
         orderBy: [{ y: 'asc' }, { x: 'asc' }],
       }),
       this.db.zone.findMany({
@@ -143,7 +143,7 @@ export class TowerMapRepository {
         ...n,
         location: liveLocation,
         locations: liveLocation ? [liveLocation] : [],
-        ...readDirections(n.direction_group?.neighbor_mask),
+        ...readDirections(null),
       };
     };
 
@@ -160,6 +160,12 @@ export class TowerMapRepository {
     const mappedFloorNodes = floorNodes.map(mapNode);
     const allLiveNodes = [...mappedTowers.flatMap(t => t.nodes), ...mappedFloorNodes];
 
+    // If this warehouse has no legacy Node records (e.g. synced from Go WCS),
+    // synthesize the exact tower-map 2D/3D display structure directly from Towers & Locations.
+    if (allLiveNodes.length === 0) {
+      return this.synthesizeReadFromLocations(warehouseId, towers);
+    }
+
     return {
       elevation: elevation
         ? { ...elevation, cell_size: Number(elevation.cell_size) }
@@ -171,6 +177,304 @@ export class TowerMapRepository {
         zone_type_code: z.zone_type?.code,
         zone_type_name: z.zone_type?.name,
         nodes: allLiveNodes.filter(n => n.zone_id === z.id),
+      })),
+    };
+  }
+
+  private async synthesizeReadFromLocations(
+    warehouseId: string,
+    towers: Array<{
+      id: string;
+      code: string;
+      name: string;
+      warehouse_id: string;
+      tower_order: number | null;
+      status: string;
+      max_capacity_kg: any;
+      is_deleted: boolean;
+      created_at: Date | null;
+      updated_at: Date | null;
+    }>,
+  ) {
+    const [locations, zoneTypes] = await Promise.all([
+      this.db.location.findMany({
+        where: { warehouse_id: warehouseId, is_deleted: false },
+        orderBy: [{ level_number: 'asc' }, { code: 'asc' }],
+      }),
+      this.db.zone_type.findMany(),
+    ]);
+
+    if (towers.length === 0 && locations.length === 0) {
+      return { elevation: null, towers: [], floor_nodes: [], zones: [] };
+    }
+
+    const ztByCode = new Map(zoneTypes.map((zt) => [zt.code.toUpperCase(), zt]));
+    const virtualZones: any[] = [];
+    const zoneNodesMap = new Map<string, any[]>();
+
+    const ensureZone = (
+      towerId: string | null,
+      towerCode: string,
+      zoneScope: 'TOWER' | 'FLOOR',
+      zoneTypeCode: string,
+      label: string,
+    ) => {
+      const zKey = `${towerId ?? 'FLOOR'}:${zoneTypeCode}`;
+      let z = virtualZones.find((entry) => entry._key === zKey);
+      if (!z) {
+        const zt = ztByCode.get(zoneTypeCode);
+        z = {
+          _key: zKey,
+          id: `virt-zone-${zKey}`,
+          warehouse_id: warehouseId,
+          zone_scope: zoneScope,
+          tower_id: towerId,
+          zone_type_id: zt?.id ?? `virt-zt-${zoneTypeCode}`,
+          code: `${zoneTypeCode}-${towerCode}`,
+          name: `${label} ${towerCode}`.trim(),
+          description: null,
+          is_deleted: false,
+          zone_type: zt ?? { id: `virt-zt-${zoneTypeCode}`, code: zoneTypeCode, name: label },
+          zone_type_code: zoneTypeCode,
+          zone_type_name: zt?.name ?? label,
+        };
+        virtualZones.push(z);
+        zoneNodesMap.set(z.id, []);
+      }
+      return z;
+    };
+
+    const locsByTower = new Map<string, typeof locations>();
+    const floorLocs: typeof locations = [];
+    for (const loc of locations) {
+      if (loc.tower_id && loc.location_scope === 'TOWER') {
+        const list = locsByTower.get(loc.tower_id) ?? [];
+        list.push(loc);
+        locsByTower.set(loc.tower_id, list);
+      } else {
+        floorLocs.push(loc);
+      }
+    }
+
+    let cursorX = 1;
+    let maxY = 6;
+    const mappedTowers: any[] = [];
+
+    for (const t of towers) {
+      const tLocs = locsByTower.get(t.id) ?? [];
+      let maxLeftDepth = 2;
+      let maxRightDepth = 2;
+      const levelSet = new Set<number>();
+
+      for (const loc of tLocs) {
+        if (loc.level_number != null) levelSet.add(loc.level_number);
+        const side = (loc.side_code || '').toUpperCase();
+        const depth = Math.max(1, loc.depth_index ?? 1);
+        if (side === 'LEFT' || side === 'A' || side === 'B') {
+          if (depth > maxLeftDepth) maxLeftDepth = depth;
+        } else {
+          if (depth > maxRightDepth) maxRightDepth = depth;
+        }
+      }
+
+      const levels = Array.from(levelSet).sort((a, b) => a - b);
+      const minLvl = levels[0] ?? 1;
+      const maxLvl = levels[levels.length - 1] ?? 6;
+      if (maxLvl > maxY) maxY = maxLvl;
+
+      const lifterX = cursorX + maxLeftDepth;
+      const towerNodes: any[] = [];
+      const occupiedCoords = new Set<string>();
+
+      const pushNode = (node: any, zone: any) => {
+        towerNodes.push(node);
+        zoneNodesMap.get(zone.id)?.push(node);
+        occupiedCoords.add(`${node.x},${node.y}`);
+      };
+
+      // 1. Place every synced WMS Location (STORAGE, BUFFER, HANDOFF)
+      for (const loc of tLocs) {
+        const lvl = loc.level_number ?? 1;
+        const side = (loc.side_code || '').toUpperCase();
+        const depth = Math.max(1, loc.depth_index ?? 1);
+        const isLeft = side === 'LEFT' || side === 'A' || side === 'B';
+        const x =
+          loc.display_x != null
+            ? loc.display_x
+            : isLeft
+              ? lifterX - depth
+              : lifterX + depth;
+        const y = loc.display_y != null ? loc.display_y : lvl;
+        if (y > maxY) maxY = y;
+
+        let pointType = 'STORAGE';
+        let zoneTypeCode = 'STORAGE';
+        let zoneLabel = 'Khu lưu trữ';
+        if (loc.location_type === 'BUFFER') {
+          pointType = 'WAIT';
+          zoneTypeCode = 'BUFFER';
+          zoneLabel = 'Khu đệm';
+        } else if (loc.location_type === 'HANDOFF') {
+          pointType = 'HANDOFF';
+          zoneTypeCode = (loc.handoff_direction || 'INOUT').toUpperCase();
+          if (!['INOUT', 'INBOUND', 'OUTBOUND'].includes(zoneTypeCode)) {
+            zoneTypeCode = 'INOUT';
+          }
+          zoneLabel = 'Cổng nhập xuất';
+        }
+
+        const z = ensureZone(t.id, t.code, 'TOWER', zoneTypeCode, zoneLabel);
+        pushNode(
+          {
+            id: `virt-node-${loc.id}`,
+            warehouse_id: warehouseId,
+            tower_id: t.id,
+            node_type: 'TOWER',
+            point_type: pointType,
+            zone_id: z.id,
+            code: loc.code,
+            name: loc.name ?? loc.code,
+            x,
+            y,
+            is_storage: loc.location_type === 'STORAGE',
+            side_code: loc.side_code,
+            level_number: lvl,
+            qrcode: loc.qrcode ?? '',
+            value: null,
+            is_deleted: false,
+            location: loc,
+            locations: [loc],
+            ...readDirections(null),
+          },
+          z,
+        );
+      }
+
+      // 2. Place vertical Lifter shaft at lifterX across minLvl..maxLvl
+      const lifterZone = ensureZone(t.id, t.code, 'TOWER', 'LIFTER', 'Thang nâng');
+      const movingZone = ensureZone(t.id, t.code, 'TOWER', 'MOVING', 'Trục thang');
+      for (let lvl = minLvl; lvl <= maxLvl; lvl++) {
+        const isBase = lvl === minLvl;
+        const z = isBase ? lifterZone : movingZone;
+        pushNode(
+          {
+            id: `virt-lifter-${t.id}-L${lvl}`,
+            warehouse_id: warehouseId,
+            tower_id: t.id,
+            node_type: 'TOWER',
+            point_type: isBase ? 'LIFTER' : 'ROUTE',
+            zone_id: z.id,
+            code: `${t.code}-L${lvl}-LIFTER`,
+            name: `${t.code}-L${lvl}-LIFTER`,
+            x: lifterX,
+            y: lvl,
+            is_storage: false,
+            side_code: null,
+            level_number: lvl,
+            qrcode: '',
+            value: null,
+            is_deleted: false,
+            location: null,
+            locations: [],
+            ...readDirections(null),
+          },
+          z,
+        );
+      }
+
+      // 3. Fill remaining base-level cell next to HANDOFF (so tower footprint is a clean rectangle)
+      const towerStartX = cursorX;
+      const towerEndX = lifterX + maxRightDepth;
+      for (let x = towerStartX; x <= towerEndX; x++) {
+        if (!occupiedCoords.has(`${x},${minLvl}`)) {
+          pushNode(
+            {
+              id: `virt-route-${t.id}-${x}-${minLvl}`,
+              warehouse_id: warehouseId,
+              tower_id: t.id,
+              node_type: 'TOWER',
+              point_type: 'ROUTE',
+              zone_id: movingZone.id,
+              code: `${t.code}-${x}-${minLvl}`,
+              name: `${t.code}-${x}-${minLvl}`,
+              x,
+              y: minLvl,
+              is_storage: false,
+              side_code: null,
+              level_number: minLvl,
+              qrcode: '',
+              value: null,
+              is_deleted: false,
+              location: null,
+              locations: [],
+              ...readDirections(null),
+            },
+            movingZone,
+          );
+        }
+      }
+
+      mappedTowers.push({
+        ...t,
+        max_capacity_kg: t.max_capacity_kg != null ? Number(t.max_capacity_kg) : null,
+        nodes: towerNodes,
+        capacity: towerNodes.filter((n) => n.is_storage && n.location).length,
+      });
+
+      cursorX = towerEndX + 3; // 2-column gap between towers (matches original M1 x=1..5, M2 x=8..12)
+    }
+
+    // 4. Floor locations (if any)
+    const mappedFloorNodes: any[] = [];
+    if (floorLocs.length > 0) {
+      const floorZone = ensureZone(null, 'FLOOR', 'FLOOR', 'STORAGE', 'Khu vực mặt sàn');
+      floorLocs.forEach((loc, idx) => {
+        const x = loc.display_x ?? cursorX + idx;
+        const y = loc.display_y ?? 1;
+        const fNode = {
+          id: `virt-node-${loc.id}`,
+          warehouse_id: warehouseId,
+          tower_id: null,
+          node_type: 'FLOOR',
+          point_type: 'STORAGE',
+          zone_id: floorZone.id,
+          code: loc.code,
+          name: loc.name ?? loc.code,
+          x,
+          y,
+          is_storage: true,
+          side_code: loc.side_code,
+          level_number: loc.level_number ?? 1,
+          qrcode: loc.qrcode ?? '',
+          value: null,
+          is_deleted: false,
+          location: loc,
+          locations: [loc],
+          ...readDirections(null),
+        };
+        mappedFloorNodes.push(fNode);
+        zoneNodesMap.get(floorZone.id)?.push(fNode);
+      });
+    }
+
+    const totalCols = Math.max(
+      14,
+      cursorX + Math.max(0, floorLocs.length - 1),
+    );
+    const totalRows = Math.max(8, maxY + 2);
+
+    return {
+      elevation: {
+        warehouse_id: warehouseId,
+        rows: totalRows,
+        columns: totalCols,
+        cell_size: 1,
+      },
+      towers: mappedTowers,
+      floor_nodes: mappedFloorNodes,
+      zones: virtualZones.map(({ _key, ...z }) => ({
+        ...z,
+        nodes: zoneNodesMap.get(z.id) ?? [],
       })),
     };
   }
@@ -241,7 +545,6 @@ export class TowerMapRepository {
         const towerMeta = {
           name: tower.name.trim(),
           ...(tower.status !== undefined ? { status: tower.status } : {}),
-          ...(tower.plc_ip_address !== undefined ? { plc_ip_address: tower.plc_ip_address?.trim() || null } : {}),
           ...(tower.max_capacity_kg !== undefined ? { max_capacity_kg: tower.max_capacity_kg } : {}),
         };
         if (existingTower) {
@@ -611,13 +914,6 @@ export class TowerMapRepository {
       }
       if (dto.qrcode !== undefined) data.qrcode = dto.qrcode;
       if (dto.value !== undefined) data.value = dto.value;
-      if (dto.directions !== undefined) {
-        const mask = directionMask(dto.directions);
-        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`direction:${mask}`}))::text`;
-        let group = await tx.direction_group.findFirst({ where: { neighbor_mask: mask } });
-        if (!group) group = await tx.direction_group.create({ data: { code: `DIR-${mask}-${crypto.randomUUID()}`, name: `Hướng ${mask}`, neighbor_mask: mask } });
-        data.direction_group_id = group.id;
-      }
       if (dto.side_code !== undefined || dto.level_number !== undefined) {
         if (node.node_type !== 'TOWER' || !node.tower_id || !node.is_storage) {
           throw new BadRequestException('Chỉ vị trí lưu trữ trong tháp mới có bên chứa và mức khay.');
@@ -636,7 +932,7 @@ export class TowerMapRepository {
         Object.assign(data, address);
       }
 
-      const updated = await tx.node.update({ where: { id: node.id }, data, include: { direction_group: true } });
+      const updated = await tx.node.update({ where: { id: node.id }, data });
       await tx.location.updateMany({
         where: { node_id: node.id, is_deleted: false },
         data: {
@@ -647,7 +943,7 @@ export class TowerMapRepository {
             : {}),
         },
       });
-      return { ...updated, ...readDirections(updated.direction_group?.neighbor_mask) };
+      return { ...updated, ...readDirections(null) };
     });
   }
 
@@ -673,18 +969,22 @@ export class TowerMapRepository {
           side_code: dto.side_code?.trim().toUpperCase() || location.side_code,
           level_number: dto.level_number ?? location.level_number,
         };
-        if (address.side_code !== location.side_code || address.level_number !== location.level_number) {
-          await this.assertRemovable(tx, [location.node_id]);
+        if (location.node_id) {
+          if (address.side_code !== location.side_code || address.level_number !== location.level_number) {
+            await this.assertRemovable(tx, [location.node_id]);
+          }
+          const others = await tx.node.findMany({
+            where: { tower_id: location.tower_id, is_deleted: false, is_storage: true, id: { not: location.node_id } },
+          });
+          validateStorageAddresses([...others, address]);
         }
-        const others = await tx.node.findMany({
-          where: { tower_id: location.tower_id, is_deleted: false, is_storage: true, id: { not: location.node_id } },
-        });
-        validateStorageAddresses([...others, address]);
         Object.assign(data, address);
         Object.assign(nodeData, address);
       }
 
-      await tx.node.update({ where: { id: location.node_id }, data: nodeData });
+      if (location.node_id) {
+        await tx.node.update({ where: { id: location.node_id }, data: nodeData });
+      }
       return tx.location.update({ where: { id }, data });
     });
     this.events?.emit('location.status.updated', { ...updated, warehouse_id: warehouseId, location_id: updated.id });

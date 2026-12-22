@@ -43,6 +43,10 @@ func (s *Service) ListSites(ctx context.Context) ([]domain.Site, error) {
 	return s.repo.ListSites(ctx)
 }
 
+func (s *Service) GetSiteByID(ctx context.Context, siteID uuid.UUID) (domain.Site, error) {
+	return s.repo.GetSiteByID(ctx, siteID)
+}
+
 func (s *Service) UpsertSite(ctx context.Context, in UpsertSiteInput) (domain.Site, error) {
 	code := strings.TrimSpace(in.SiteCode)
 	name := strings.TrimSpace(in.Name)
@@ -684,7 +688,7 @@ func (s *Service) ValidateMapVersion(ctx context.Context, versionID uuid.UUID) (
 			continue
 		}
 		sm := subMapByID[n.SubMapID]
-		if areaByID[sm.AreaID].AreaType == domain.AreaTypeDirectStorage {
+		if sm.AreaID != nil && areaByID[*sm.AreaID].AreaType == domain.AreaTypeDirectStorage {
 			continue
 		}
 		if inDeg[n.ID] == 0 && outDeg[n.ID] == 0 {
@@ -744,7 +748,7 @@ func (s *Service) PublishMapVersion(ctx context.Context, siteID, versionID uuid.
 // -----------------------------------------------------------------------------
 
 type UpsertSubMapInput struct {
-	AreaID           uuid.UUID               `json:"area_id" binding:"required"`
+	AreaID           *uuid.UUID              `json:"area_id,omitempty"`
 	Code             string                  `json:"code" binding:"required"`
 	FloorNo          int                     `json:"floor_no"`
 	CoordinateSystem domain.CoordinateSystem `json:"coordinate_system"`
@@ -841,6 +845,7 @@ type LayoutEdgeInput struct {
 
 type LayoutStationInput struct {
 	Code        string          `json:"code" binding:"required"`
+	AreaID      *uuid.UUID      `json:"area_id,omitempty"`
 	NodeCode    string          `json:"node_code,omitempty"`
 	StationType string          `json:"station_type" binding:"required"`
 	CarryMode   string          `json:"carry_mode"`
@@ -862,6 +867,7 @@ type LayoutAccessPointInput struct {
 
 type LayoutBindingInput struct {
 	LocationCode    string                   `json:"location_code" binding:"required"`
+	AreaID          *uuid.UUID               `json:"area_id,omitempty"`
 	LocationType    domain.LocationType      `json:"location_type" binding:"required"`
 	BindingType     domain.BindingType       `json:"binding_type" binding:"required"`
 	PhysicalSlotRef string                   `json:"physical_slot_ref" binding:"required"`
@@ -896,6 +902,56 @@ func (s *Service) SaveSubMapLayout(ctx context.Context, subMapID uuid.UUID, in S
 	}
 
 	return s.txMgr.WithTx(ctx, func(txCtx context.Context) error {
+		// Load site areas so stations & bindings on a multi-area floor keep their own AreaID
+		// (explicit area_id -> device_address.tower match -> existing record AreaID -> sm.AreaID -> first site area).
+		siteAreas, err := s.repo.ListOperationalAreas(txCtx, sm.SiteID)
+		if err != nil {
+			return err
+		}
+		areaByCodeOrTower := make(map[string]uuid.UUID, len(siteAreas)*2)
+		var fallbackAreaID uuid.UUID
+		if sm.AreaID != nil {
+			fallbackAreaID = *sm.AreaID
+		} else if len(siteAreas) > 0 {
+			fallbackAreaID = siteAreas[0].ID
+		}
+		for _, a := range siteAreas {
+			areaByCodeOrTower[strings.ToUpper(strings.TrimSpace(a.Code))] = a.ID
+			if strings.HasPrefix(strings.ToUpper(a.Code), "TOWER-") {
+				areaByCodeOrTower[strings.TrimPrefix(strings.ToUpper(a.Code), "TOWER-")] = a.ID
+			}
+			if len(a.Attributes) > 0 {
+				var attr map[string]any
+				if json.Unmarshal(a.Attributes, &attr) == nil {
+					if tc, ok := attr["tower_code"].(string); ok && strings.TrimSpace(tc) != "" {
+						areaByCodeOrTower[strings.ToUpper(strings.TrimSpace(tc))] = a.ID
+					}
+				}
+			}
+		}
+		resolveAreaID := func(explicit *uuid.UUID, rawMeta json.RawMessage, existing *uuid.UUID) (uuid.UUID, error) {
+			if explicit != nil && *explicit != uuid.Nil {
+				return *explicit, nil
+			}
+			if len(rawMeta) > 0 {
+				var m map[string]any
+				if json.Unmarshal(rawMeta, &m) == nil {
+					if tc, ok := m["tower"].(string); ok && strings.TrimSpace(tc) != "" {
+						if aid, found := areaByCodeOrTower[strings.ToUpper(strings.TrimSpace(tc))]; found {
+							return aid, nil
+						}
+					}
+				}
+			}
+			if existing != nil && *existing != uuid.Nil {
+				return *existing, nil
+			}
+			if fallbackAreaID != uuid.Nil {
+				return fallbackAreaID, nil
+			}
+			return uuid.Nil, fmt.Errorf("%w: no operational_area configured for site", domain.ErrInvalidInput)
+		}
+
 		// Load existing floor records so untouched nodes, stations (and their topology_links),
 		// and location_bindings (and their WMS catalog_id/external_location_id pairing) keep their UUIDs.
 		allNodes, err := s.repo.ListNodesByVersion(txCtx, sm.MapVersionID)
@@ -1047,11 +1103,20 @@ func (s *Service) SaveSubMapLayout(ctx context.Context, subMapID uuid.UUID, in S
 			if status == "" {
 				status = "ACTIVE"
 			}
+			var existingStArea *uuid.UUID
+			if prevSt, ok := existingStationsByCode[code]; ok {
+				aid := prevSt.AreaID
+				existingStArea = &aid
+			}
+			stAreaID, err := resolveAreaID(st.AreaID, st.Attributes, existingStArea)
+			if err != nil {
+				return err
+			}
 			smID := subMapID
 			saved, err := s.repo.UpsertStation(txCtx, domain.Station{
 				ID:           uuid.New(),
 				SiteID:       sm.SiteID,
-				AreaID:       sm.AreaID,
+				AreaID:       stAreaID,
 				MapVersionID: sm.MapVersionID,
 				SubMapID:     &smID,
 				NodeID:       nodeIDPtr,
@@ -1096,6 +1161,15 @@ func (s *Service) SaveSubMapLayout(ctx context.Context, subMapID uuid.UUID, in S
 			if b.IsEnabled != nil {
 				bindingEnabled = *b.IsEnabled
 			}
+			var existingBArea *uuid.UUID
+			if prevB, ok := existingSubMapBindingsByCode[strings.TrimSpace(b.LocationCode)]; ok {
+				aid := prevB.AreaID
+				existingBArea = &aid
+			}
+			bAreaID, err := resolveAreaID(b.AreaID, b.DeviceAddress, existingBArea)
+			if err != nil {
+				return err
+			}
 			savedB, err := s.repo.UpsertLocationBinding(txCtx, domain.LocationBinding{
 				ID:              uuid.New(),
 				SiteID:          sm.SiteID,
@@ -1104,7 +1178,7 @@ func (s *Service) SaveSubMapLayout(ctx context.Context, subMapID uuid.UUID, in S
 				LocationType:    b.LocationType,
 				BindingType:     b.BindingType,
 				PhysicalSlotRef: strings.TrimSpace(b.PhysicalSlotRef),
-				AreaID:          sm.AreaID,
+				AreaID:          bAreaID,
 				LaneCode:        b.LaneCode,
 				DepthIndex:      depth,
 				DeviceAddress:   b.DeviceAddress,
@@ -1363,6 +1437,226 @@ func (s *Service) ExportLocations(ctx context.Context, siteID uuid.UUID, version
 }
 
 // -----------------------------------------------------------------------------
+// STRUCTURED MAP EXPORT & LOCATION CATALOG SYNC FOR WMS
+// -----------------------------------------------------------------------------
+
+type ExportMapArea struct {
+	ID        uuid.UUID       `json:"id"`
+	Code      string          `json:"code"`
+	Name      string          `json:"name"`
+	Type      string          `json:"type"`
+	TowerCode string          `json:"tower_code,omitempty"`
+	Attributes json.RawMessage `json:"attributes,omitempty" swaggertype:"object"`
+}
+
+type ExportMapLocation struct {
+	ID                 uuid.UUID           `json:"id"`
+	PhysicalSlotRef    string              `json:"physical_slot_ref"`
+	ExternalLocationID *string             `json:"external_location_id,omitempty"`
+	AreaID             uuid.UUID           `json:"area_id"`
+	Code               string              `json:"code"`
+	Type               domain.LocationType `json:"type"`
+	BindingType        domain.BindingType  `json:"binding_type"`
+	Side               string              `json:"side,omitempty"`
+	Level              *int                `json:"level,omitempty"`
+	Depth              int16               `json:"depth"`
+	LaneCode           *string             `json:"lane_code,omitempty"`
+	HandoffDirection   string              `json:"handoff_direction,omitempty"`
+	IsEnabled          bool                `json:"is_enabled"`
+	DeviceAddress      json.RawMessage     `json:"device_address,omitempty" swaggertype:"object"`
+}
+
+type ExportMapResult struct {
+	SiteID         uuid.UUID           `json:"site_id"`
+	SiteCode       string              `json:"site_code"`
+	SiteName       string              `json:"site_name"`
+	ExternalSiteID *string             `json:"external_site_id,omitempty"`
+	MapVersionID   uuid.UUID           `json:"map_version_id"`
+	MapRevision    int64               `json:"map_revision"`
+	Areas          []ExportMapArea     `json:"areas"`
+	Locations      []ExportMapLocation `json:"locations"`
+}
+
+func (s *Service) ExportMapForWMS(ctx context.Context, siteID uuid.UUID, versionID *uuid.UUID) (ExportMapResult, error) {
+	site, err := s.repo.GetSiteByID(ctx, siteID)
+	if err != nil {
+		return ExportMapResult{}, err
+	}
+	var mv domain.MapVersion
+	if versionID != nil {
+		mv, err = s.repo.GetMapVersionByID(ctx, *versionID)
+	} else {
+		mv, err = s.repo.GetPublishedMapVersion(ctx, siteID)
+	}
+	if err != nil {
+		return ExportMapResult{}, err
+	}
+	areas, err := s.repo.ListOperationalAreas(ctx, siteID)
+	if err != nil {
+		return ExportMapResult{}, err
+	}
+	bindings, err := s.repo.ListLocationBindingsByVersion(ctx, mv.ID)
+	if err != nil {
+		return ExportMapResult{}, err
+	}
+
+	outAreas := make([]ExportMapArea, 0, len(areas))
+	for _, a := range areas {
+		towerCode := ""
+		if len(a.Attributes) > 0 {
+			var attrMap map[string]any
+			if err := json.Unmarshal(a.Attributes, &attrMap); err == nil {
+				if tc, ok := attrMap["tower_code"].(string); ok {
+					towerCode = tc
+				}
+			}
+		}
+		if towerCode == "" {
+			if strings.HasPrefix(strings.ToUpper(a.Code), "TOWER-") {
+				towerCode = strings.TrimPrefix(strings.ToUpper(a.Code), "TOWER-")
+			} else {
+				towerCode = a.Code
+			}
+		}
+		areaType := "TOWER"
+		if a.AreaType != domain.AreaTypeDirectStorage {
+			areaType = string(a.AreaType)
+		}
+		outAreas = append(outAreas, ExportMapArea{
+			ID:         a.ID,
+			Code:       a.Code,
+			Name:       a.Name,
+			Type:       areaType,
+			TowerCode:  towerCode,
+			Attributes: a.Attributes,
+		})
+	}
+
+	outLocs := make([]ExportMapLocation, 0, len(bindings))
+	for _, b := range bindings {
+		var side string
+		var levelPtr *int
+		var handoffDir string
+		if len(b.DeviceAddress) > 0 {
+			var addr map[string]any
+			if err := json.Unmarshal(b.DeviceAddress, &addr); err == nil {
+				if v, ok := addr["side"].(string); ok {
+					side = v
+				}
+				if v, ok := addr["level"].(float64); ok {
+					lv := int(v)
+					levelPtr = &lv
+				}
+				if v, ok := addr["handoff_direction"].(string); ok {
+					handoffDir = v
+				} else if zt, ok := addr["zone_type"].(string); ok && b.LocationType == domain.LocationTypeHandoff {
+					handoffDir = strings.ToUpper(strings.TrimSpace(zt))
+				}
+			}
+		}
+		if b.LocationType == domain.LocationTypeHandoff && handoffDir == "" {
+			handoffDir = "INOUT"
+		}
+		outLocs = append(outLocs, ExportMapLocation{
+			ID:                 b.ID,
+			PhysicalSlotRef:    b.PhysicalSlotRef,
+			ExternalLocationID: b.ExternalLocationID,
+			AreaID:             b.AreaID,
+			Code:               b.LocationCode,
+			Type:               b.LocationType,
+			BindingType:        b.BindingType,
+			Side:               side,
+			Level:              levelPtr,
+			Depth:              b.DepthIndex,
+			LaneCode:           b.LaneCode,
+			HandoffDirection:   handoffDir,
+			IsEnabled:          b.IsEnabled,
+			DeviceAddress:      b.DeviceAddress,
+		})
+	}
+
+	return ExportMapResult{
+		SiteID:         site.ID,
+		SiteCode:       site.SiteCode,
+		SiteName:       site.Name,
+		ExternalSiteID: site.ExternalSiteID,
+		MapVersionID:   mv.ID,
+		MapRevision:    mv.Revision,
+		Areas:          outAreas,
+		Locations:      outLocs,
+	}, nil
+}
+
+type SyncLocationCatalogItem struct {
+	ExternalLocationID string              `json:"external_location_id" binding:"required"`
+	LocationCode       string              `json:"location_code" binding:"required"`
+	PhysicalSlotRef    *string             `json:"physical_slot_ref,omitempty"`
+	LocationType       domain.LocationType `json:"location_type"`
+	WMSEnabled         *bool               `json:"wms_enabled,omitempty"`
+	Metadata           json.RawMessage     `json:"metadata,omitempty" swaggertype:"object"`
+}
+
+type SyncLocationCatalogInput struct {
+	CatalogRevision int64                     `json:"catalog_revision"`
+	Items           []SyncLocationCatalogItem `json:"items"`
+}
+
+type SyncLocationCatalogResult struct {
+	SiteID         uuid.UUID `json:"site_id"`
+	CatalogSynced  int       `json:"catalog_synced"`
+	BindingsPaired int64     `json:"bindings_paired"`
+}
+
+func (s *Service) SyncLocationCatalog(ctx context.Context, siteID uuid.UUID, in SyncLocationCatalogInput) (SyncLocationCatalogResult, error) {
+	if _, err := s.repo.GetSiteByID(ctx, siteID); err != nil {
+		return SyncLocationCatalogResult{}, err
+	}
+
+	res := SyncLocationCatalogResult{SiteID: siteID}
+	err := s.txMgr.WithTx(ctx, func(txCtx context.Context) error {
+		for _, item := range in.Items {
+			extID := strings.TrimSpace(item.ExternalLocationID)
+			code := strings.TrimSpace(item.LocationCode)
+			if extID == "" || code == "" {
+				continue
+			}
+			locType := item.LocationType
+			if locType == "" {
+				locType = domain.LocationTypeStorage
+			}
+			enabled := true
+			if item.WMSEnabled != nil {
+				enabled = *item.WMSEnabled
+			}
+			cat, err := s.repo.UpsertLocationCatalog(txCtx, domain.LocationCatalog{
+				ID:                 uuid.New(),
+				SiteID:             siteID,
+				ExternalLocationID: extID,
+				LocationCode:       code,
+				LocationType:       locType,
+				WMSEnabled:         enabled,
+				CatalogRevision:    in.CatalogRevision,
+				Metadata:           item.Metadata,
+			})
+			if err != nil {
+				return err
+			}
+			res.CatalogSynced++
+			paired, err := s.repo.PairLocationBindingsByCatalog(txCtx, siteID, cat.ID, extID, code, item.PhysicalSlotRef)
+			if err != nil {
+				return err
+			}
+			res.BindingsPaired += paired
+		}
+		return nil
+	})
+	if err != nil {
+		return SyncLocationCatalogResult{}, err
+	}
+	return res, nil
+}
+
+// -----------------------------------------------------------------------------
 // QUICK TEMPLATE SEED: STEEL PLATE TOWER M1 (10 TOP-DOWN GRID LAYERS + FLOOR)
 // -----------------------------------------------------------------------------
 
@@ -1402,10 +1696,11 @@ func (s *Service) SeedSteelPlateM1Template(ctx context.Context, versionID uuid.U
 					return ""
 				}())
 
+			towerAreaID := towerArea.ID
 			sm, err := s.repo.UpsertSubMap(txCtx, domain.SubMap{
 				ID:               uuid.New(),
 				SiteID:           mv.SiteID,
-				AreaID:           towerArea.ID,
+				AreaID:           &towerAreaID,
 				MapVersionID:     versionID,
 				Code:             smCode,
 				FloorNo:          level,

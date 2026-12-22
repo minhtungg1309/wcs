@@ -1417,10 +1417,10 @@ RETURNING id, site_id, area_id, map_version_id, code, floor_no, coordinate_syste
 `
 
 type UpsertSubMapParams struct {
-	ID               uuid.UUID   `json:"id"`
-	SiteID           uuid.UUID   `json:"site_id"`
-	AreaID           uuid.UUID   `json:"area_id"`
-	MapVersionID     uuid.UUID   `json:"map_version_id"`
+	ID               uuid.UUID     `json:"id"`
+	SiteID           uuid.UUID     `json:"site_id"`
+	AreaID           uuid.NullUUID `json:"area_id"`
+	MapVersionID     uuid.UUID     `json:"map_version_id"`
 	Code             string      `json:"code"`
 	FloorNo          int32       `json:"floor_no"`
 	CoordinateSystem string      `json:"coordinate_system"`

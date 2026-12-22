@@ -224,13 +224,8 @@ describe('WarehouseService', () => {
 
   });
 
-  describe('Node & Directions Configuration', () => {
-    it('nên bulk cập nhật QR code và hướng di chuyển', async () => {
-      mockPrisma.direction_group.findFirst.mockResolvedValue({
-        id: 'dg-1',
-        neighbor_mask: '1001',
-      });
-
+  describe('Node QR Configuration', () => {
+    it('nên bulk cập nhật QR code (không còn lưu direction_group trên WMS)', async () => {
       const res = await service.bulkUpdateNodesQrDirections('wh-1', {
         items: [{ node_id: 'n-1', qrcode: 'QR123' }],
         directions: ['1', '0', '0', '1'],
@@ -240,7 +235,7 @@ describe('WarehouseService', () => {
       expect(mockPrisma.node.update).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { id: 'n-1' },
-          data: { qrcode: 'QR123', direction_group_id: 'dg-1' },
+          data: { qrcode: 'QR123' },
         }),
       );
     });

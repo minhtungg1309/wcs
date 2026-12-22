@@ -15,6 +15,11 @@ type Config struct {
 	MQTT     MQTTConfig     `mapstructure:"mqtt"`
 	Engine   EngineConfig   `mapstructure:"engine"`
 	Gateway  GatewayConfig  `mapstructure:"gateway"`
+	WMS      WMSConfig      `mapstructure:"wms"`
+}
+
+type WMSConfig struct {
+	WebhookURL string `mapstructure:"webhook_url"`
 }
 
 type GatewayConfig struct {

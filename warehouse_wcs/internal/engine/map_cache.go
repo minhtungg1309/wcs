@@ -13,14 +13,18 @@ import (
 // CachedMap holds pre-indexed spatial graph & binding lookups in RAM
 // so pathfinding and dispatch require zero DB I/O on the hot path.
 type CachedMap struct {
-	Snapshot    mapspace.MapSnapshot
-	NodeByID    map[uuid.UUID]domain.Node
-	NodeByCode  map[string]domain.Node
-	OutEdges    map[uuid.UUID][]domain.Edge
-	SubMapByID  map[uuid.UUID]domain.SubMap
-	SubMapFloor map[int]domain.SubMap
-	BindingByID map[uuid.UUID]domain.LocationBinding
-	APByBinding map[uuid.UUID]domain.BindingAccessPoint
+	Snapshot         mapspace.MapSnapshot
+	NodeByID         map[uuid.UUID]domain.Node
+	NodeByCode       map[string]domain.Node
+	OutEdges         map[uuid.UUID][]domain.Edge
+	UndirectedEdges  map[uuid.UUID][]uuid.UUID
+	SubMapByID       map[uuid.UUID]domain.SubMap
+	SubMapFloor      map[int]domain.SubMap
+	StationByID      map[uuid.UUID]domain.Station
+	StationByNodeID  map[uuid.UUID]domain.Station
+	StationLinks     map[uuid.UUID][]uuid.UUID
+	BindingByID      map[uuid.UUID]domain.LocationBinding
+	APByBinding      map[uuid.UUID]domain.BindingAccessPoint
 }
 
 type MapCache struct {
@@ -67,14 +71,18 @@ func (c *MapCache) Invalidate(versionID uuid.UUID) {
 
 func BuildCachedMap(snap mapspace.MapSnapshot) *CachedMap {
 	cm := &CachedMap{
-		Snapshot:    snap,
-		NodeByID:    make(map[uuid.UUID]domain.Node, len(snap.Nodes)),
-		NodeByCode:  make(map[string]domain.Node, len(snap.Nodes)),
-		OutEdges:    make(map[uuid.UUID][]domain.Edge, len(snap.Nodes)),
-		SubMapByID:  make(map[uuid.UUID]domain.SubMap, len(snap.SubMaps)),
-		SubMapFloor: make(map[int]domain.SubMap, len(snap.SubMaps)),
-		BindingByID: make(map[uuid.UUID]domain.LocationBinding, len(snap.Bindings)),
-		APByBinding: make(map[uuid.UUID]domain.BindingAccessPoint, len(snap.AccessPoints)),
+		Snapshot:        snap,
+		NodeByID:        make(map[uuid.UUID]domain.Node, len(snap.Nodes)),
+		NodeByCode:      make(map[string]domain.Node, len(snap.Nodes)),
+		OutEdges:        make(map[uuid.UUID][]domain.Edge, len(snap.Nodes)),
+		UndirectedEdges: make(map[uuid.UUID][]uuid.UUID, len(snap.Nodes)),
+		SubMapByID:      make(map[uuid.UUID]domain.SubMap, len(snap.SubMaps)),
+		SubMapFloor:     make(map[int]domain.SubMap, len(snap.SubMaps)),
+		StationByID:     make(map[uuid.UUID]domain.Station, len(snap.Stations)),
+		StationByNodeID: make(map[uuid.UUID]domain.Station, len(snap.Stations)),
+		StationLinks:    make(map[uuid.UUID][]uuid.UUID, len(snap.TopologyLinks)),
+		BindingByID:     make(map[uuid.UUID]domain.LocationBinding, len(snap.Bindings)),
+		APByBinding:     make(map[uuid.UUID]domain.BindingAccessPoint, len(snap.AccessPoints)),
 	}
 	for _, sm := range snap.SubMaps {
 		cm.SubMapByID[sm.ID] = sm
@@ -89,6 +97,21 @@ func BuildCachedMap(snap mapspace.MapSnapshot) *CachedMap {
 			continue
 		}
 		cm.OutEdges[e.FromNodeID] = append(cm.OutEdges[e.FromNodeID], e)
+		cm.UndirectedEdges[e.FromNodeID] = append(cm.UndirectedEdges[e.FromNodeID], e.ToNodeID)
+		cm.UndirectedEdges[e.ToNodeID] = append(cm.UndirectedEdges[e.ToNodeID], e.FromNodeID)
+	}
+	for _, st := range snap.Stations {
+		cm.StationByID[st.ID] = st
+		if st.NodeID != nil {
+			cm.StationByNodeID[*st.NodeID] = st
+		}
+	}
+	for _, tl := range snap.TopologyLinks {
+		if !tl.IsEnabled {
+			continue
+		}
+		cm.StationLinks[tl.FromStationID] = append(cm.StationLinks[tl.FromStationID], tl.ToStationID)
+		cm.StationLinks[tl.ToStationID] = append(cm.StationLinks[tl.ToStationID], tl.FromStationID)
 	}
 	for _, b := range snap.Bindings {
 		cm.BindingByID[b.ID] = b
@@ -99,4 +122,78 @@ func BuildCachedMap(snap mapspace.MapSnapshot) *CachedMap {
 		}
 	}
 	return cm
+}
+
+// ResolveServedStationCodes returns the station codes serving a location binding:
+// 1. Direct station on the binding's access point + any stations connected via topology_links (e.g. an entire vertical elevator shaft L01..L06).
+// 2. If the access point is a non-elevator station (e.g. BUFFER/HANDOFF on L01) or node-only, BFS along floor edges to the nearest ELEVATOR_PORT and include its shaft stations.
+func (cm *CachedMap) ResolveServedStationCodes(bindingID uuid.UUID) []string {
+	if cm == nil {
+		return nil
+	}
+	ap, ok := cm.APByBinding[bindingID]
+	if !ok {
+		return nil
+	}
+
+	seenCode := make(map[string]struct{})
+	var result []string
+	addCode := func(code string) {
+		if code == "" {
+			return
+		}
+		if _, exists := seenCode[code]; !exists {
+			seenCode[code] = struct{}{}
+			result = append(result, code)
+		}
+	}
+
+	expandStationShaft := func(startID uuid.UUID) {
+		visited := map[uuid.UUID]bool{startID: true}
+		queue := []uuid.UUID{startID}
+		for len(queue) > 0 {
+			cur := queue[0]
+			queue = queue[1:]
+			if st, exists := cm.StationByID[cur]; exists {
+				addCode(st.Code)
+			}
+			for _, nxt := range cm.StationLinks[cur] {
+				if !visited[nxt] {
+					visited[nxt] = true
+					queue = append(queue, nxt)
+				}
+			}
+		}
+	}
+
+	hasElevatorStation := false
+	if ap.StationID != nil {
+		if st, exists := cm.StationByID[*ap.StationID]; exists {
+			expandStationShaft(st.ID)
+			if st.StationType == "ELEVATOR_PORT" {
+				hasElevatorStation = true
+			}
+		}
+	}
+
+	if !hasElevatorStation && ap.AccessNodeID != nil {
+		visited := map[uuid.UUID]bool{*ap.AccessNodeID: true}
+		queue := []uuid.UUID{*ap.AccessNodeID}
+		for len(queue) > 0 {
+			cur := queue[0]
+			queue = queue[1:]
+			if st, exists := cm.StationByNodeID[cur]; exists && st.StationType == "ELEVATOR_PORT" {
+				expandStationShaft(st.ID)
+				break
+			}
+			for _, nxt := range cm.UndirectedEdges[cur] {
+				if !visited[nxt] {
+					visited[nxt] = true
+					queue = append(queue, nxt)
+				}
+			}
+		}
+	}
+
+	return result
 }

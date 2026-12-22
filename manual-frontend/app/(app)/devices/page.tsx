@@ -39,12 +39,15 @@ import type {
   WcsDeviceWithRuntime,
   WcsOperationalArea,
   WcsSite,
+  WcsStation,
   WcsUpsertDeviceInput,
 } from '@/types/wcs';
 import {
   deleteWcsDevice,
+  getWcsVersionSnapshot,
   listWcsAreas,
   listWcsDevices,
+  listWcsMapVersions,
   listWcsSites,
   queryWcsDeviceState,
   upsertWcsDevice,
@@ -218,6 +221,7 @@ export default function DevicesPage() {
   const [selectedSiteId, setSelectedSiteId] = useState<string>('');
   const [areas, setAreas] = useState<WcsOperationalArea[]>([]);
   const [devices, setDevices] = useState<WcsDeviceWithRuntime[]>([]);
+  const [stationOptions, setStationOptions] = useState<Array<{ label: string; value: string; type: string }>>([]);
   const [loadingSites, setLoadingSites] = useState(true);
   const [loadingDevices, setLoadingDevices] = useState(false);
 
@@ -244,9 +248,10 @@ export default function DevicesPage() {
     async (siteId: string) => {
       if (!siteId) return;
       setLoadingDevices(true);
-      const [areasRes, devsRes] = await Promise.all([
+      const [areasRes, devsRes, versionsRes] = await Promise.all([
         listWcsAreas(siteId),
         listWcsDevices(siteId),
+        listWcsMapVersions(siteId),
       ]);
       if (areasRes.ok) {
         setAreas(areasRes.data);
@@ -257,6 +262,40 @@ export default function DevicesPage() {
         setDevices(devsRes.data);
       } else {
         message.error(devsRes.error);
+      }
+      if (versionsRes.ok && versionsRes.data.length > 0) {
+        const targetVer =
+          versionsRes.data.find((v) => v.status === 'PUBLISHED') || versionsRes.data[0];
+        const snapRes = await getWcsVersionSnapshot(targetVer.id);
+        if (snapRes.ok) {
+          const subMapById = new Map(snapRes.data.sub_maps.map((sm) => [sm.id, sm]));
+          const nodeById = new Map(snapRes.data.nodes.map((n) => [n.id, n]));
+          const opts = (snapRes.data.stations || [])
+            .slice()
+            .sort((a: WcsStation, b: WcsStation) => {
+              const rank = (t: string) =>
+                t === 'ELEVATOR_PORT' ? 0 : t === 'HANDOFF' ? 1 : t === 'CONVEYOR_PORT' ? 2 : 3;
+              const dr = rank(a.station_type) - rank(b.station_type);
+              return dr !== 0 ? dr : a.code.localeCompare(b.code);
+            })
+            .map((st: WcsStation) => {
+              const sm = st.sub_map_id ? subMapById.get(st.sub_map_id) : undefined;
+              const node = st.node_id ? nodeById.get(st.node_id) : undefined;
+              const locHint = [sm?.code, node?.code].filter(Boolean).join(' · ');
+              return {
+                value: st.code,
+                type: st.station_type,
+                label: locHint
+                  ? `${st.code} (${locHint} · ${st.station_type})`
+                  : `${st.code} (${st.station_type})`,
+              };
+            });
+          setStationOptions(opts);
+        } else {
+          setStationOptions([]);
+        }
+      } else {
+        setStationOptions([]);
       }
       setLoadingDevices(false);
     },
@@ -312,9 +351,28 @@ export default function DevicesPage() {
       capabilities: base.capabilities || [],
       max_weight_kg: base.max_weight_kg ?? 3000,
       is_enabled: base.is_enabled ?? true,
+      served_station_codes: [],
       configText: base.configText || '{}',
     });
     setModalOpen(true);
+  };
+
+  const extractServedStations = (cfg?: Record<string, any> | null): string[] => {
+    if (!cfg || typeof cfg !== 'object') return [];
+    const list: string[] = [];
+    if (Array.isArray(cfg.served_station_codes)) {
+      list.push(...cfg.served_station_codes.map(String));
+    }
+    if (Array.isArray(cfg.station_codes)) {
+      list.push(...cfg.station_codes.map(String));
+    }
+    if (typeof cfg.station_code === 'string' && cfg.station_code.trim()) {
+      list.push(cfg.station_code.trim());
+    }
+    if (typeof cfg.home_station_code === 'string' && cfg.home_station_code.trim()) {
+      list.push(cfg.home_station_code.trim());
+    }
+    return Array.from(new Set(list.filter(Boolean)));
   };
 
   const openEditModal = (row: WcsDeviceWithRuntime) => {
@@ -334,6 +392,7 @@ export default function DevicesPage() {
       capabilities: d.capabilities || [],
       max_weight_kg: d.max_weight_kg ?? null,
       is_enabled: d.is_enabled,
+      served_station_codes: extractServedStations(d.config),
       configText: d.config ? JSON.stringify(d.config, null, 2) : '{}',
     });
     setModalOpen(true);
@@ -351,6 +410,17 @@ export default function DevicesPage() {
           message.error('Config JSON không hợp lệ. Vui lòng kiểm tra cú pháp JSON.');
           return;
         }
+      }
+
+      const servedStations: string[] = Array.isArray(vals.served_station_codes)
+        ? vals.served_station_codes.map((s: string) => String(s).trim()).filter(Boolean)
+        : [];
+      if (servedStations.length > 0) {
+        parsedConfig = { ...(parsedConfig || {}), served_station_codes: servedStations };
+      } else if (parsedConfig && 'served_station_codes' in parsedConfig) {
+        const rest = { ...parsedConfig };
+        delete rest.served_station_codes;
+        parsedConfig = rest;
       }
 
       const payload: WcsUpsertDeviceInput = {
@@ -424,10 +494,11 @@ export default function DevicesPage() {
       ),
     },
     {
-      title: 'Loại & Khu vực',
+      title: 'Loại & Trạm phục vụ',
       key: 'class_area',
       render: (_, row) => {
         const area = areaById.get(row.device.area_id);
+        const servedStations = extractServedStations(row.device.config);
         return (
           <div className="space-y-1">
             <div>
@@ -438,6 +509,15 @@ export default function DevicesPage() {
                 {row.device.mode}
               </Tag>
             </div>
+            {servedStations.length > 0 && (
+              <div className="flex flex-wrap gap-1">
+                {servedStations.map((st) => (
+                  <Tag key={st} color="orange" className="text-[11px] font-mono">
+                    {st}
+                  </Tag>
+                ))}
+              </div>
+            )}
             <div className="text-xs text-slate-500">
               {area ? `${area.name} (${area.code})` : row.device.area_id.slice(0, 8)}
             </div>
@@ -778,6 +858,21 @@ export default function DevicesPage() {
               </Form.Item>
             </Col>
           </Row>
+
+          <Form.Item
+            name="served_station_codes"
+            label="Trạm / Điểm thao tác phục vụ trên bản đồ (Station)"
+            tooltip="Gắn Thang nâng với trạm trục tương ứng (VD: ST-M1-LIFTER-L01 tại C2, ST-M2-LIFTER-L01 tại J2). WCS tự lần dọc trục thang nâng để gửi lệnh đúng máy."
+          >
+            <Select
+              mode="tags"
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              placeholder="Chọn trạm trên bản đồ (VD: ST-M1-LIFTER-L01, ST-M2-LIFTER-L01...)"
+              options={stationOptions.map((o) => ({ label: o.label, value: o.value }))}
+            />
+          </Form.Item>
 
           <Divider className="!my-2" />
 

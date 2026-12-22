@@ -251,6 +251,7 @@ function ProfileInner({ id }: { id: string }) {
   const [cellHeading, setCellHeading] = useState<number>(0);
   const [cellEnabled, setCellEnabled] = useState<boolean>(true);
 
+  const [cellAreaId, setCellAreaId] = useState<string>("");
   const [hasStation, setHasStation] = useState<boolean>(false);
   const [stationCode, setStationCode] = useState<string>("");
   const [stationType, setStationType] = useState<string>("HANDOFF");
@@ -283,7 +284,7 @@ function ProfileInner({ id }: { id: string }) {
     if (sm.attributes?.is_floor_layer === true) return true;
     if (sm.attributes?.is_floor_layer === false) return false;
     if (sm.code.toUpperCase().startsWith("FLOOR")) return true;
-    const area = areaById.get(sm.area_id);
+    const area = sm.area_id ? areaById.get(sm.area_id) : undefined;
     return area?.area_type === "FREE_SPACE" && sm.floor_no === 1;
   };
 
@@ -373,7 +374,7 @@ function ProfileInner({ id }: { id: string }) {
 
         next[fullKey] = {
           key: fullKey,
-          regionId: currentSubMap.area_id,
+          regionId: currentSubMap.area_id || "",
           nodeType: currentIsFloorLayer ? "FLOOR" : "TOWER",
           pointType: zone.pointType,
           name: binding?.location_code || code,
@@ -463,6 +464,14 @@ function ProfileInner({ id }: { id: string }) {
       }
 
       if (cfg.wcs?.binding) {
+        setCellAreaId(
+          cfg.wcs.binding.area_id ||
+            cfg.wcs.station?.area_id ||
+            cfg.regionId ||
+            currentSubMap?.area_id ||
+            wcsAreas[0]?.id ||
+            "",
+        );
         setHasBinding(true);
         setBindingLocCode(cfg.wcs.binding.location_code);
         setBindingLocType(cfg.wcs.binding.location_type);
@@ -482,6 +491,13 @@ function ProfileInner({ id }: { id: string }) {
             : "",
         );
       } else {
+        setCellAreaId(
+          cfg.wcs?.station?.area_id ||
+            cfg.regionId ||
+            currentSubMap?.area_id ||
+            wcsAreas[0]?.id ||
+            "",
+        );
         setHasBinding(false);
         setBindingLocCode("");
         setBindingLocType(currentIsFloorLayer ? "FLOOR" : "STORAGE");
@@ -501,6 +517,7 @@ function ProfileInner({ id }: { id: string }) {
       setCellCode(autoCode);
       setCellHeading(0);
       setCellEnabled(true);
+      setCellAreaId(currentSubMap?.area_id || wcsAreas[0]?.id || "");
       setPosDirections({ up: false, right: false, down: false, left: false });
       setHasStation(false);
       setStationCode(`ST-${autoCode}`);
@@ -1025,12 +1042,22 @@ function ProfileInner({ id }: { id: string }) {
             ? cellCode.trim()
             : existing?.code || autoCode;
 
+        const resolvedAreaId =
+          cellAreaId ||
+          existing?.wcs?.binding?.area_id ||
+          existing?.wcs?.station?.area_id ||
+          existing?.regionId ||
+          currentSubMap.area_id ||
+          wcsAreas[0]?.id ||
+          "";
+
         const nextStation = hasStation
           ? {
               code:
                 selectedArr.length === 1 && stationCode.trim()
                   ? stationCode.trim()
                   : `ST-${resolvedCode}`,
+              ...(resolvedAreaId ? { area_id: resolvedAreaId } : {}),
               station_type: stationType || "HANDOFF",
               carry_mode: stationCarryMode || "CARRY_LOAD",
               capacity: Math.max(1, Number(stationCapacity) || 1),
@@ -1043,6 +1070,7 @@ function ProfileInner({ id }: { id: string }) {
                 selectedArr.length === 1 && bindingLocCode.trim()
                   ? bindingLocCode.trim()
                   : resolvedCode,
+              ...(resolvedAreaId ? { area_id: resolvedAreaId } : {}),
               location_type: bindingLocType,
               binding_type: bindingType,
               physical_slot_ref:
@@ -1059,7 +1087,7 @@ function ProfileInner({ id }: { id: string }) {
 
         next[fullKey] = {
           key: fullKey,
-          regionId: currentSubMap.area_id,
+          regionId: resolvedAreaId,
           nodeType: currentIsFloorLayer ? "FLOOR" : "TOWER",
           pointType: cellPointType,
           name: nextBinding?.location_code || resolvedCode,

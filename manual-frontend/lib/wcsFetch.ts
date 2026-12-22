@@ -132,7 +132,7 @@ export function normalizeSubMap(raw: any): WcsSubMap {
   return {
     id: String(raw?.id ?? raw?.ID ?? ''),
     site_id: String(raw?.site_id ?? raw?.SiteID ?? ''),
-    area_id: String(raw?.area_id ?? raw?.AreaID ?? ''),
+    area_id: raw?.area_id ?? raw?.AreaID ?? null,
     map_version_id: String(raw?.map_version_id ?? raw?.MapVersionID ?? ''),
     code: String(raw?.code ?? raw?.Code ?? ''),
     floor_no: Number(raw?.floor_no ?? raw?.FloorNo ?? 1),
@@ -186,7 +186,7 @@ export function normalizeStation(raw: any): WcsStation {
   return {
     id: String(raw?.id ?? raw?.ID ?? ''),
     site_id: String(raw?.site_id ?? raw?.SiteID ?? ''),
-    area_id: String(raw?.area_id ?? raw?.AreaID ?? ''),
+    area_id: raw?.area_id ?? raw?.AreaID ?? null,
     map_version_id: String(raw?.map_version_id ?? raw?.MapVersionID ?? ''),
     sub_map_id: raw?.sub_map_id ?? raw?.SubMapID ?? null,
     node_id: raw?.node_id ?? raw?.NodeID ?? null,

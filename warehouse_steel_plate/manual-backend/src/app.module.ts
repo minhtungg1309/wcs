@@ -24,6 +24,7 @@ import { TrayModule } from './modules/trays/tray.module.js';
 import { JobModule } from './modules/jobs/job.module.js';
 import { WorkflowStepSettingModule } from './modules/workflow-step-settings/workflow-step-setting.module.js';
 import { OrdersModule } from './modules/orders/orders.module.js';
+import { WcsIntegrationModule } from './modules/wcs-integration/wcs-integration.module.js';
 
 @Module({
   imports: [
@@ -52,6 +53,7 @@ import { OrdersModule } from './modules/orders/orders.module.js';
     JobModule,
     WorkflowStepSettingModule,
     OrdersModule,
+    WcsIntegrationModule,
   ],
   controllers: [],
   providers: [

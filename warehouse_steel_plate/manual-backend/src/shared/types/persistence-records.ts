@@ -145,7 +145,6 @@ export type TowerRecord = {
   warehouse_id: string;
   status: string;
   tower_order: number | null;
-  plc_ip_address: string | null;
   max_capacity_kg: DecimalValue | null;
 };
 
@@ -176,22 +175,10 @@ export type ZoneRecord = {
   zone_type_id: string;
 };
 
-export type DirectionGroupRecord = {
-  name: string;
-  id: string;
-  code: string;
-  created_at: Date | null;
-  updated_at: Date | null;
-  description: string | null;
-  image: string | null;
-  neighbor_mask: string | null;
-};
-
 export type NodeRecord = {
   warehouse_id: string;
   node_type: string;
   point_type: string | null;
-  direction_group?: { neighbor_mask: string | null } | null;
   tower_id: string | null;
   side_code: string | null;
   level_number: number | null;
@@ -203,7 +190,6 @@ export type NodeRecord = {
   created_by: string | null;
   is_deleted: boolean;
   updated_by: string | null;
-  direction_group_id: string | null;
   zone_id: string | null;
   qrcode: string | null;
   value: JsonValue;
@@ -227,11 +213,19 @@ export type LocationRecord = {
   is_deleted: boolean;
   updated_by: string | null;
   status: number;
-  zone_id: string;
+  zone_id: string | null;
   qrcode: string | null;
-  node_id: string;
+  node_id: string | null;
   is_occupied: boolean;
   location_type: string;
+  lane_code?: string | null;
+  depth_index?: number | null;
+  handoff_direction?: string | null;
+  display_x?: number | null;
+  display_y?: number | null;
+  source?: string;
+  wcs_location_id?: string | null;
+  map_revision?: number | null;
 };
 
 export type JobRecord = {

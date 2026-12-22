@@ -111,7 +111,7 @@ type MapVersion struct {
 type SubMap struct {
 	ID               uuid.UUID
 	SiteID           uuid.UUID
-	AreaID           uuid.UUID
+	AreaID           *uuid.UUID
 	MapVersionID     uuid.UUID
 	Code             string
 	FloorNo          int

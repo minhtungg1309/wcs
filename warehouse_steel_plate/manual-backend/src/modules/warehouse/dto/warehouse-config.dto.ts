@@ -35,10 +35,6 @@ export class TowerItemDto {
   @IsOptional()
   status?: string;
 
-  @IsString()
-  @IsOptional()
-  plc_ip_address?: string;
-
   @IsNumber()
   @IsOptional()
   max_capacity_kg?: number;

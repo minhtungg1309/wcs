@@ -196,6 +196,9 @@ export class PrismaTrayMovementRepository {
         tower_id: loc.tower_id,
         side_code: loc.side_code,
         level_number: loc.level_number,
+        lane_code: loc.lane_code,
+        depth_index: loc.depth_index,
+        handoff_direction: loc.handoff_direction,
         x: loc.node?.x ?? 0,
         status: loc.status,
         is_occupied: loc.is_occupied,
@@ -207,10 +210,17 @@ export class PrismaTrayMovementRepository {
 
       if (loc.location_type === 'HANDOFF') {
         if (loc.tower_id && loc.status === 1) {
+          const handoffDir = (
+            loc.handoff_direction ||
+            zoneTypeCode ||
+            'INOUT'
+          )
+            .trim()
+            .toUpperCase();
           const isInboundCapable =
-            !zoneTypeCode || zoneTypeCode === 'INOUT' || zoneTypeCode === 'INBOUND';
+            handoffDir === 'INOUT' || handoffDir === 'INBOUND';
           const isOutboundCapable =
-            !zoneTypeCode || zoneTypeCode === 'INOUT' || zoneTypeCode === 'OUTBOUND';
+            handoffDir === 'INOUT' || handoffDir === 'OUTBOUND';
           if (isInboundCapable) {
             inboundPorts.push(slot);
           }

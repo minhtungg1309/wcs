@@ -103,6 +103,7 @@ func Build(ctx context.Context, cfgPath string) (*App, error) {
 	api := httpadapter.NewServer(mapSvc, execSvc, deviceSvc, log, httpadapter.Options{
 		Mode:          cfg.Server.Mode,
 		EnableSwagger: cfg.Server.EnableSwagger,
+		WMSWebhookURL: cfg.WMS.WebhookURL,
 	})
 	httpSrv := &http.Server{
 		Addr:              fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port),

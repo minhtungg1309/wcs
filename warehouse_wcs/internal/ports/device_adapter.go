@@ -90,7 +90,7 @@ type CommandValidator interface {
 // DeviceSelector is the application port used by execution to select an eligible device.
 type DeviceSelector interface {
 	ListDevices(ctx context.Context, siteID uuid.UUID) ([]domain.DeviceWithRuntime, error)
-	Select(ctx context.Context, siteID, areaID uuid.UUID, jobEnvironment string, preferCarrier bool) (domain.Device, DeviceAdapter, error)
+	Select(ctx context.Context, siteID, areaID uuid.UUID, jobEnvironment string, preferCarrier bool, stationCodes ...string) (domain.Device, DeviceAdapter, error)
 }
 
 // DeviceStateReader returns fresh read-only observations from Gateway cache.

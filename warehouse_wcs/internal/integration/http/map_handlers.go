@@ -1,11 +1,17 @@
 package httpadapter
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"go.uber.org/zap"
 
+	"warehouse_wcs/internal/domain"
 	"warehouse_wcs/internal/integration/http/response"
 	"warehouse_wcs/internal/mapspace"
 )
@@ -264,7 +270,57 @@ func (s *Server) handlePublishMapVersion(c *gin.Context) {
 		})
 		return
 	}
+	if s.opts.WMSWebhookURL != "" {
+		go s.notifyMapPublished(siteID, mv)
+	}
 	response.OK(c, gin.H{"version": mv, "validation": report})
+}
+
+func (s *Server) notifyMapPublished(siteID uuid.UUID, mv domain.MapVersion) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	site, err := s.mapSvc.GetSiteByID(ctx, siteID)
+	if err != nil {
+		s.log.Warn("webhook map.published: failed to load site", zap.Error(err))
+		return
+	}
+	payload := map[string]any{
+		"event":            "map.published",
+		"site_id":          site.ID.String(),
+		"site_code":        site.SiteCode,
+		"external_site_id": site.ExternalSiteID,
+		"map_version_id":   mv.ID.String(),
+		"map_revision":     mv.Revision,
+		"published_at":     mv.PublishedAt,
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.opts.WMSWebhookURL, bytes.NewReader(body))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		s.log.Warn("webhook map.published: delivery failed (WMS may be offline)",
+			zap.String("url", s.opts.WMSWebhookURL),
+			zap.String("site_code", site.SiteCode),
+			zap.Int64("map_revision", mv.Revision),
+			zap.Error(err),
+		)
+		return
+	}
+	defer resp.Body.Close()
+	s.log.Info("webhook map.published delivered",
+		zap.String("url", s.opts.WMSWebhookURL),
+		zap.String("site_code", site.SiteCode),
+		zap.Int64("map_revision", mv.Revision),
+		zap.Int("status_code", resp.StatusCode),
+	)
 }
 
 // handleSeedTowerM1 godoc
@@ -494,6 +550,63 @@ func (s *Server) handleExportLocations(c *gin.Context) {
 		verPtr = &id
 	}
 	res, err := s.mapSvc.ExportLocations(c.Request.Context(), siteID, verPtr)
+	if err != nil {
+		response.DomainError(c, err)
+		return
+	}
+	response.OK(c, res)
+}
+
+// handleExportMap godoc
+// @Summary      Export structured map (areas + locations) for WMS consumption
+// @Tags         Map · Locations
+// @Produce      json
+// @Param        site_id path string true "Site UUID"
+// @Param        version_id query string false "Optional MapVersion UUID (defaults to PUBLISHED)"
+// @Success      200 {object} response.Envelope
+// @Router       /sites/{site_id}/map/export [get]
+func (s *Server) handleExportMap(c *gin.Context) {
+	siteID, ok := parseUUIDParam(c, "site_id")
+	if !ok {
+		return
+	}
+	var verPtr *uuid.UUID
+	if raw := c.Query("version_id"); raw != "" {
+		id, err := uuid.Parse(raw)
+		if err != nil {
+			response.Error(c, http.StatusBadRequest, "invalid version_id query parameter")
+			return
+		}
+		verPtr = &id
+	}
+	res, err := s.mapSvc.ExportMapForWMS(c.Request.Context(), siteID, verPtr)
+	if err != nil {
+		response.DomainError(c, err)
+		return
+	}
+	response.OK(c, res)
+}
+
+// handleSyncLocationCatalog godoc
+// @Summary      Sync WMS location catalog and pair external_location_id onto WCS bindings
+// @Tags         Map · Locations
+// @Accept       json
+// @Produce      json
+// @Param        site_id path string true "Site UUID"
+// @Param        body body mapspace.SyncLocationCatalogInput true "WMS catalog items"
+// @Success      200 {object} response.Envelope
+// @Router       /sites/{site_id}/location-catalog/sync [post]
+func (s *Server) handleSyncLocationCatalog(c *gin.Context) {
+	siteID, ok := parseUUIDParam(c, "site_id")
+	if !ok {
+		return
+	}
+	var in mapspace.SyncLocationCatalogInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		response.Error(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	res, err := s.mapSvc.SyncLocationCatalog(c.Request.Context(), siteID, in)
 	if err != nil {
 		response.DomainError(c, err)
 		return

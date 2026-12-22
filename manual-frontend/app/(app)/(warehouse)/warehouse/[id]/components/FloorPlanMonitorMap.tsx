@@ -66,7 +66,7 @@ export default function FloorPlanMonitorMap({
     const floor = sortedSubMaps.find(
       (sm) =>
         sm.attributes?.is_floor_layer === true ||
-        areaById.get(sm.area_id) === "FREE_SPACE" ||
+        (sm.area_id ? areaById.get(sm.area_id) === "FREE_SPACE" : false) ||
         sm.code.toUpperCase().startsWith("FLOOR"),
     );
     return floor?.id || sortedSubMaps[0]?.id || "";
@@ -165,7 +165,7 @@ export default function FloorPlanMonitorMap({
     if (!activeSubMap) return [];
     const isFloor =
       activeSubMap.attributes?.is_floor_layer === true ||
-      areaById.get(activeSubMap.area_id) === "FREE_SPACE" ||
+      (activeSubMap.area_id ? areaById.get(activeSubMap.area_id) === "FREE_SPACE" : false) ||
       activeSubMap.code.toUpperCase().startsWith("FLOOR");
 
     return devices.filter((d) => {

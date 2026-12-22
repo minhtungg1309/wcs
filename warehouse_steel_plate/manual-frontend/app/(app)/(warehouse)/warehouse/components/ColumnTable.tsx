@@ -74,12 +74,41 @@ export const getColumns = ({ onDelete, onEdit, onView, router }: GetColumnsProps
     //     }),
     // },
     {
-        title: "Số tầng",
-        dataIndex: "number_floor",
-        key: "number_floor",
-        width: 140,
+        title: "Nguồn bản đồ",
+        dataIndex: "map_source",
+        key: "map_source",
+        width: 150,
         className: "text-center",
-        render: (val: any, record: any) => <span>{val ?? record?.floors ?? 1}</span>,
+        render: (_: any, record: any) => {
+            const isWcs = (record?.map_source || "WMS").toUpperCase() === "WCS";
+            const rev = record?.map_revision ?? record?.wcs_map_sync?.synced_revision;
+            return (
+                <div className="flex justify-center items-center">
+                    <span
+                        className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[12px] font-medium ${
+                            isWcs
+                                ? "bg-[#E6F4FF] text-[#0958D9] border border-[#91CAFF]"
+                                : "bg-[#F5F5F5] text-[#595959] border border-[#D9D9D9]"
+                        }`}
+                    >
+                        {isWcs ? `WCS${rev ? ` · v${rev}` : ""}` : "WMS (Thủ công)"}
+                    </span>
+                </div>
+            );
+        },
+        onHeaderCell: () => ({
+            style: {
+                textAlign: "center",
+            },
+        }),
+    },
+    {
+        title: "Số tháp",
+        dataIndex: "number_tower",
+        key: "number_tower",
+        width: 110,
+        className: "text-center",
+        render: (val: any, record: any) => <span>{val ?? record?.towers?.length ?? 0}</span>,
         onHeaderCell: () => ({
             style: {
                 textAlign: "center",

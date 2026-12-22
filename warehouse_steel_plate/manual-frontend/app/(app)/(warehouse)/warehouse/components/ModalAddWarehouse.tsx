@@ -3,15 +3,17 @@
 import FormItemController from "@/components/ui/CustomController";
 import BaseModal from "@/components/ui/BaseModal";
 import ModalActionButtons from "@/components/ui/ModalActionButtons";
-import { Form, InputNumber, Input } from "antd";
+import { Form, Input, Radio, Select } from "antd";
 import { useNotify } from "@/hook/notification/NotificationProvider";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 import { useEffect, useState } from "react";
 import z from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { ModalProps } from "@/types/common";
 import {
   createWarehouse,
+  linkWarehouseToWcs,
+  listWcsIntegrationSites,
   updateWarehouse,
   WareHouseProps,
 } from "../warehouseAcction";
@@ -22,6 +24,8 @@ const schema = z.object({
   name: z.string().trim().min(1, "Tên kho không được để trống"),
   code: z.string().trim().min(1, "Mã kho không được để trống"),
   warehouse_type: z.enum(["AUTOMATED", "MANUAL"]),
+  map_source: z.enum(["WMS", "WCS"]),
+  wcs_site_id: z.string().optional(),
 });
 
 type FormValues = z.infer<typeof schema>;
@@ -33,6 +37,8 @@ export default function ModalAddWarehouse({
 }: ModalProps<any>) {
   const notify = useNotify();
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [wcsSites, setWcsSites] = useState<Array<{ id: string; site_code: string; name: string }>>([]);
+  const [loadingSites, setLoadingSites] = useState(false);
   const router = useRouter();
 
   const {
@@ -47,9 +53,31 @@ export default function ModalAddWarehouse({
     defaultValues: {
       name: "",
       code: "",
-      warehouse_type: "MANUAL",
+      warehouse_type: "AUTOMATED",
+      map_source: "WCS",
+      wcs_site_id: undefined,
     },
   });
+
+  const selectedMapSource = useWatch({ control, name: "map_source" });
+
+  useEffect(() => {
+    if (!open || selectedMapSource !== "WCS") return;
+    let active = true;
+    setLoadingSites(true);
+    listWcsIntegrationSites()
+      .then((res: any) => {
+        if (!active) return;
+        const list = res?.data?.sites ?? res?.sites ?? [];
+        setWcsSites(Array.isArray(list) ? list : []);
+      })
+      .finally(() => {
+        if (active) setLoadingSites(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, selectedMapSource]);
 
   // Theo dõi trạng thái đóng/mở modal để đổ dữ liệu cũ vào (nếu là edit) hoặc clear form (nếu là add mới)
   useEffect(() => {
@@ -58,12 +86,16 @@ export default function ModalAddWarehouse({
         name: children.name ?? "",
         code: children.code ?? "",
         warehouse_type: children.warehouse_type ?? "MANUAL",
+        map_source: (children.map_source as "WMS" | "WCS") ?? "WMS",
+        wcs_site_id: children.wcs_site_id ?? undefined,
       });
     } else if (!open) {
       reset({
         name: "",
         code: "",
-        warehouse_type: "MANUAL",
+        warehouse_type: "AUTOMATED",
+        map_source: "WCS",
+        wcs_site_id: undefined,
       });
     }
   }, [children, open, reset]);
@@ -74,21 +106,33 @@ export default function ModalAddWarehouse({
       const payload: WareHouseProps = {
         name: data.name,
         code: data.code,
-        warehouse_type: "MANUAL",
+        warehouse_type: data.map_source === "WCS" ? "AUTOMATED" : "MANUAL",
+        map_source: data.map_source,
         ...(children?.id && children?.number_tower !== undefined ? { number_tower: children.number_tower } : {}),
       };
 
       let response: any;
       if (children?.id) {
         response = await updateWarehouse(children.id, payload);
-        console.log("update warehouse", response);
       } else {
         response = await createWarehouse(payload);
       }
 
-      if (response && response.error) {
-        notify.error(response.error);
+      if (response && (response.error || response.statusCode >= 400)) {
+        notify.error(response.error || response.message || "Không thể lưu thông tin kho");
       } else {
+        const warehouseId = children?.id || response?.data?.id || response?.id;
+        if (data.map_source === "WCS" && warehouseId) {
+          const linkRes: any = await linkWarehouseToWcs(
+            warehouseId,
+            data.wcs_site_id || undefined,
+          );
+          if (linkRes?.error) {
+            notify.warning(
+              `Đã lưu kho nhưng chưa liên kết được WCS: ${linkRes.error}. Bạn có thể liên kết lại trong trang chi tiết kho.`,
+            );
+          }
+        }
         notify.success(
           children?.id
             ? "Cập nhật thông tin kho thành công"
@@ -173,6 +217,51 @@ export default function ModalAddWarehouse({
                 />
               )}
             />
+
+            {/* Nguồn bản đồ */}
+            <FormItemController
+              name="map_source"
+              label="Nguồn bản đồ"
+              style={{ width: "100%", marginBottom: 20 }}
+              control={control}
+              wrapperCol={commonWrapperCol}
+              labelCol={commonLabelCol}
+              render={(field) => (
+                <Radio.Group
+                  value={field.value}
+                  onChange={(e) => field.onChange(e.target.value)}
+                >
+                  <Radio value="WCS">Đồng bộ từ WCS (Kho tự động / Tower)</Radio>
+                  <Radio value="WMS">Thiết lập thủ công trên WMS</Radio>
+                </Radio.Group>
+              )}
+            />
+
+            {/* Liên kết Site WCS */}
+            {selectedMapSource === "WCS" && (
+              <FormItemController
+                name="wcs_site_id"
+                label="Site trên Go WCS"
+                style={{ width: "100%", marginBottom: 20 }}
+                control={control}
+                wrapperCol={commonWrapperCol}
+                labelCol={commonLabelCol}
+                render={(field) => (
+                  <Select
+                    allowClear
+                    loading={loadingSites}
+                    value={field.value || undefined}
+                    onChange={(val) => field.onChange(val)}
+                    placeholder="Chọn Site WCS có sẵn (hoặc để trống để tự tạo Site mới)"
+                    className="w-full h-[40px]"
+                    options={wcsSites.map((s) => ({
+                      value: s.id,
+                      label: `${s.site_code} — ${s.name}`,
+                    }))}
+                  />
+                )}
+              />
+            )}
 
             {/* Nút điều hướng Footer */}
             <ModalActionButtons

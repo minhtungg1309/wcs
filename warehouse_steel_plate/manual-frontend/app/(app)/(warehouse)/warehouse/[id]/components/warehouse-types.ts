@@ -20,7 +20,6 @@ export interface WarehouseModule {
   code: string;
   name: string;
   is_active: boolean;
-  plc_ip_address?: string | null;
   max_capacity_kg?: number | null;
 }
 
