@@ -92,11 +92,20 @@ export class TowerMapController {
   @ApiOperation({ summary: 'Cập nhật thông tin vị trí lưu trữ (Location): tên, QR, phía, tầng' })
   @ApiParam({ name: 'id', description: 'ID kho hàng' })
   @ApiParam({ name: 'locationId', description: 'ID vị trí lưu trữ (Location)' })
-  position(
+  async position(
     @Param('id') id: string,
     @Param('locationId') locationId: string,
     @Body() dto: TowerPositionDto,
   ) {
+    const wh = await this.prisma.warehouse.findUnique({
+      where: { id },
+      select: { map_source: true, code: true },
+    });
+    if (wh?.map_source === 'WCS' && (dto.side_code !== undefined || dto.level_number !== undefined)) {
+      throw new BadRequestException(
+        `Kho "${wh.code}" đồng bộ cấu trúc từ Go WCS: chỉ được sửa tên hoặc mã QR tại WMS, không sửa bên kệ/tầng.`,
+      );
+    }
     return this.map.updatePosition(id, locationId, dto);
   }
 }

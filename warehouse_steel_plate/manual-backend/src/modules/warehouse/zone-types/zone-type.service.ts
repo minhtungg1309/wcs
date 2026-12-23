@@ -11,6 +11,18 @@ import {
 } from '../repositories/warehouse.repository.interface.js';
 import { CreateZoneTypeDto, UpdateZoneTypeDto } from './zone-type.dto.js';
 
+const SYSTEM_ZONE_TYPE_CODES = new Set([
+  'STORAGE',
+  'INOUT',
+  'INBOUND',
+  'OUTBOUND',
+  'WAITING',
+  'CHARGING',
+  'MOVING',
+  'LIFTER',
+  'BUFFER',
+]);
+
 @Injectable()
 export class ZoneTypeService {
   constructor(
@@ -86,16 +98,23 @@ export class ZoneTypeService {
 
   async updateZoneType(id: string, dto: UpdateZoneTypeDto, actorId?: string) {
     const existing = await this.findZoneTypeById(id);
+    const existingCode = existing.code.trim().toUpperCase();
+    const nextCode = dto.code ? dto.code.trim().toUpperCase() : undefined;
 
-    if (dto.code && dto.code !== existing.code) {
-      const duplicate = await this.repository.findZoneTypeByCode(dto.code);
+    if (nextCode && nextCode !== existingCode) {
+      if (SYSTEM_ZONE_TYPE_CODES.has(existingCode)) {
+        throw new BadRequestException(
+          `Không thể đổi mã của loại khu vực hệ thống "${existingCode}". Bạn chỉ có thể sửa tên hoặc biểu tượng.`,
+        );
+      }
+      const duplicate = await this.repository.findZoneTypeByCode(nextCode);
       if (duplicate && duplicate.id !== id) {
-        throw new ConflictException(`Mã loại khu vực "${dto.code}" đã tồn tại`);
+        throw new ConflictException(`Mã loại khu vực "${nextCode}" đã tồn tại`);
       }
     }
 
     const updated = await this.repository.updateZoneType(id, {
-      code: dto.code ? dto.code.trim().toUpperCase() : undefined,
+      code: nextCode,
       name: dto.name ? dto.name.trim() : undefined,
       image: dto.image !== undefined ? dto.image?.trim() : dto.description?.trim(),
       updated_by: actorId,
@@ -108,7 +127,13 @@ export class ZoneTypeService {
   }
 
   async deleteZoneType(id: string, actorId?: string) {
-    await this.findZoneTypeById(id);
+    const existing = await this.findZoneTypeById(id);
+    const existingCode = existing.code.trim().toUpperCase();
+    if (SYSTEM_ZONE_TYPE_CODES.has(existingCode)) {
+      throw new BadRequestException(
+        `Không thể xóa loại khu vực hệ thống "${existingCode}".`,
+      );
+    }
 
     // Kiểm tra xem có zone nào đang dùng loại khu vực này không
     const count = await this.repository.countZonesByZoneTypeId(id);

@@ -407,6 +407,76 @@ describe('double-deep-planner', () => {
     ]);
   });
 
+  it('uses tower BUFFER slot via depth_index when lifter_x is null (WCS-synced tower)', () => {
+    const tower = makeTower({ lifter_x: null });
+    const deepTray = makeTray({ id: 't-deep', tray_code: 'KH_01', location_id: 'l2-deep' });
+    const blockingTray = makeTray({ id: 't-block', tray_code: 'KH_02', location_id: 'l2-near' });
+
+    const slots = [
+      makeSlot({
+        id: 'l2-deep',
+        code: '-1-13',
+        side_code: 'LEFT',
+        level_number: 2,
+        lane_code: 'M1-LEFT-L02',
+        depth_index: 2,
+        x: 0,
+        is_occupied: true,
+        tray: deepTray,
+      }),
+      makeSlot({
+        id: 'l2-near',
+        code: '-2-13',
+        side_code: 'LEFT',
+        level_number: 2,
+        lane_code: 'M1-LEFT-L02',
+        depth_index: 1,
+        x: 0,
+        is_occupied: true,
+        tray: blockingTray,
+      }),
+    ];
+    const outerBuffer = makeSlot({
+      id: 'buf-outer',
+      code: '-2-12',
+      location_type: 'BUFFER',
+      side_code: 'LEFT',
+      level_number: 1,
+      depth_index: 1,
+      x: 0,
+      is_occupied: false,
+      tray: null,
+    });
+    const innerBuffer = makeSlot({
+      id: 'buf-inner',
+      code: '-1-12',
+      location_type: 'BUFFER',
+      side_code: 'LEFT',
+      level_number: 1,
+      depth_index: 2,
+      x: 0,
+      is_occupied: false,
+      tray: null,
+    });
+    const lanes = buildTowerLanes([tower], slots);
+
+    const plan = planOutboundForTray(lanes, deepTray, slots[0], {
+      outboundPort: { id: 'port-1', code: '-4-12' },
+      bufferSlots: [innerBuffer, outerBuffer],
+    });
+    expect(plan.is_blocked).toBe(true);
+    expect(plan.reshuffle_target?.id).toBe('buf-outer');
+    expect(plan.steps).toHaveLength(4);
+    expect(plan.steps[0].to_location_id).toBe('buf-outer');
+
+    // Busy outer buffer must still block using inner buffer
+    const blocked = planOutboundForTray(lanes, deepTray, slots[0], {
+      outboundPort: { id: 'port-1', code: '-4-12' },
+      bufferSlots: [innerBuffer, { ...outerBuffer, is_occupied: true }],
+    });
+    expect(blocked.steps).toEqual([]);
+  });
+
   it('reports unexecutable plan when deep tray is blocked and tower is 100% full', () => {
     const tower = makeTower();
     const deepTray = makeTray({ id: 't-deep', tray_code: 'T-DEEP', location_id: 'l1-deep' });

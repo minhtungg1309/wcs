@@ -110,7 +110,7 @@ export class TowerMapRepository {
   }
 
   async read(warehouseId: string) {
-    await this.warehouse(this.db, warehouseId);
+    const wh = await this.warehouse(this.db, warehouseId);
     const [elevation, towers, floorNodes, allZones] = await Promise.all([
       this.db.warehouseElevation.findUnique({ where: { warehouse_id: warehouseId } }),
       this.db.tower.findMany({
@@ -160,9 +160,9 @@ export class TowerMapRepository {
     const mappedFloorNodes = floorNodes.map(mapNode);
     const allLiveNodes = [...mappedTowers.flatMap(t => t.nodes), ...mappedFloorNodes];
 
-    // If this warehouse has no legacy Node records (e.g. synced from Go WCS),
-    // synthesize the exact tower-map 2D/3D display structure directly from Towers & Locations.
-    if (allLiveNodes.length === 0) {
+    // Only synthesize virtual nodes/zones when this warehouse is synced from Go WCS
+    // and has no legacy Node records. Never wipe out a real manual WarehouseElevation!
+    if (wh.map_source === 'WCS' && allLiveNodes.length === 0) {
       return this.synthesizeReadFromLocations(warehouseId, towers);
     }
 
@@ -753,8 +753,16 @@ export class TowerMapRepository {
         const pointType = resolvePointType(type.code);
 
         if (!isFloor && towerId) {
+          const towerMeta = towers.find((t) => t.id === towerId);
+          const towerCode = towerMeta?.code || 'T';
           // Preserve side labels already assigned to a column in this tower; assign only missing ones.
-          const allStorage = await tx.node.findMany({ where: { tower_id: towerId, is_deleted: false, is_storage: true } });
+          const [allStorage, lifterNode] = await Promise.all([
+            tx.node.findMany({ where: { tower_id: towerId, is_deleted: false, is_storage: true } }),
+            tx.node.findFirst({
+              where: { tower_id: towerId, is_deleted: false, point_type: 'LIFTER' },
+              select: { x: true },
+            }),
+          ]);
           const sides = new Map<number, string>();
           for (const node of allStorage) if (node.side_code) sides.set(node.x, node.side_code);
           for (const x of [...new Set(nodes.map(n => n.x))].sort((a, b) => a - b)) {
@@ -770,10 +778,44 @@ export class TowerMapRepository {
             }
           }
 
+          // Precompute depth_index per (side, level) when a tower has a LIFTER axis
+          const depthByNodeId = new Map<string, number>();
+          if (isStorageType) {
+            const byLane = new Map<string, typeof nodes>();
+            for (const n of nodes) {
+              const s = (n.side_code || sides.get(n.x) || 'A').trim().toUpperCase();
+              const lv = n.level_number || n.y;
+              const k = `${s}:${lv}`;
+              const arr = byLane.get(k) ?? [];
+              arr.push(n);
+              byLane.set(k, arr);
+            }
+            for (const laneNodes of byLane.values()) {
+              const ordered = [...laneNodes].sort((a, b) => {
+                if (lifterNode) {
+                  return Math.abs(a.x - lifterNode.x) - Math.abs(b.x - lifterNode.x);
+                }
+                return a.x - b.x;
+              });
+              ordered.forEach((n, idx) => depthByNodeId.set(n.id, idx + 1));
+            }
+          }
+
+          const normalizedTypeCode = type.code.trim().toUpperCase();
+          const handoffDir = isHandoffType
+            ? (['INOUT', 'INBOUND', 'OUTBOUND'].includes(normalizedTypeCode) ? normalizedTypeCode : 'INOUT')
+            : null;
+
           for (const node of nodes) {
-            const storageAddress = { side_code: node.side_code || sides.get(node.x)!, level_number: node.level_number || node.y };
-            const nonStorageAddress = { side_code: null as string | null, level_number: node.level_number || node.y };
+            const resolvedSide = node.side_code || sides.get(node.x)!;
+            const resolvedLevel = node.level_number || node.y;
+            const storageAddress = { side_code: resolvedSide, level_number: resolvedLevel };
+            const nonStorageAddress = { side_code: null as string | null, level_number: resolvedLevel };
             const locAddress = isStorageType ? storageAddress : nonStorageAddress;
+            const laneCode = isStorageType
+              ? `${towerCode}-${resolvedSide.trim().toUpperCase()}-L${String(resolvedLevel).padStart(2, '0')}`
+              : null;
+            const depthIndex = isStorageType ? (depthByNodeId.get(node.id) ?? 1) : 1;
             await tx.node.update({
               where: { id: node.id },
               data: {
@@ -800,6 +842,9 @@ export class TowerMapRepository {
                 tower_id: towerId,
                 zone_id: saved.id,
                 location_type: towerLocationType,
+                lane_code: laneCode,
+                depth_index: depthIndex,
+                handoff_direction: handoffDir,
                 ...locAddress,
                 is_deleted: false,
               };

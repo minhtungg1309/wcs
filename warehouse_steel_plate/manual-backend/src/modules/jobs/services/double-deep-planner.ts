@@ -572,11 +572,33 @@ export function planOutboundForTray(
   const lifterX = lane.tower.lifter_x;
   const outerByLane = new Map<string, PlannerSlot>();
   for (const slot of options.bufferSlots ?? []) {
-    if (slot.tower_id !== lane.tower.id || slot.location_type !== 'BUFFER' ||
-        lifterX === null || slot.x === lifterX) continue;
-    const key = `${slot.level_number}:${Math.sign(slot.x - lifterX)}`;
+    if (slot.tower_id !== lane.tower.id || slot.location_type !== 'BUFFER') continue;
+
+    let key: string;
+    if (slot.depth_index != null) {
+      const explicitLane = (slot.lane_code || '').trim();
+      const side = (slot.side_code || '').trim().toUpperCase();
+      if (explicitLane) {
+        key = `lane:${explicitLane}`;
+      } else if (side) {
+        key = `side:${slot.level_number ?? 'na'}:${side}`;
+      } else if (lifterX !== null && slot.x !== lifterX) {
+        key = `x:${slot.level_number ?? 'na'}:${Math.sign(slot.x - lifterX)}`;
+      } else {
+        key = `level:${slot.level_number ?? 'na'}`;
+      }
+    } else {
+      if (lifterX === null || slot.x === lifterX) continue;
+      key = `x:${slot.level_number ?? 'na'}:${Math.sign(slot.x - lifterX)}`;
+    }
+
     const outer = outerByLane.get(key);
-    if (!outer || Math.abs(slot.x - lifterX) < Math.abs(outer.x - lifterX)) {
+    const isCloser =
+      !outer ||
+      (slot.depth_index != null && outer.depth_index != null
+        ? slot.depth_index < outer.depth_index
+        : lifterX !== null && Math.abs(slot.x - lifterX) < Math.abs(outer.x - lifterX));
+    if (isCloser) {
       outerByLane.set(key, slot);
     }
   }
