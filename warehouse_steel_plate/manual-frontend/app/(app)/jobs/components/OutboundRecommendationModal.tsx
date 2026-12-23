@@ -119,10 +119,26 @@ export default function OutboundRecommendationModal({ open, warehouseId, onClose
         [validDraftDesignatedTrays],
     );
 
-    const unavailableReasons = [
-        plan?.reserved_sheets ? `${plan.reserved_sheets} tấm trên khay đã được giữ cho lệnh khác.` : "",
-        plan?.busy_port_sheets ? `${plan.busy_port_sheets} tấm trên khay phải chờ cổng xuất.` : "",
-    ].filter(Boolean);
+    const unavailableReasons = useMemo(() => {
+        const reasons = [
+            plan?.reserved_sheets ? `${plan.reserved_sheets} tấm trên khay đã được giữ cho lệnh khác.` : "",
+            plan?.busy_port_sheets ? `${plan.busy_port_sheets} tấm trên khay phải chờ cổng xuất.` : "",
+        ].filter(Boolean);
+
+        const coveredReasons = new Set<string>();
+        if (plan?.reserved_sheets) coveredReasons.add("Đang được giữ cho lệnh khác");
+        if (plan?.busy_port_sheets) coveredReasons.add("Cổng xuất đang bận");
+
+        const seen = new Set<string>();
+        for (const candidate of allCandidates) {
+            const reason = candidate.unavailable_reason?.trim();
+            if (!candidate.selectable && reason && !coveredReasons.has(reason) && !seen.has(reason)) {
+                seen.add(reason);
+                reasons.push(reason);
+            }
+        }
+        return reasons;
+    }, [plan, allCandidates]);
 
     const selectedMaterialLabel = useMemo(() => {
         const found = materials.find((item) => item.id === materialId);

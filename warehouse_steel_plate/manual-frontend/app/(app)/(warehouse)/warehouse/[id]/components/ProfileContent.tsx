@@ -495,24 +495,12 @@ function ProfileInner({
                             if (!sideCode.trim() || !Number.isSafeInteger(level) || level < 1) throw new Error('Vui lòng nhập bên chứa và mức khay hợp lệ.');
                             address.side_code = sideCode.trim(); address.level_number = level;
                         }
-                        const previousValue = typeof node.value === 'string' ? node.value : node.value == null ? '' : JSON.stringify(node.value);
                         result = await saveTowerNode(id, node.nodeId, {
                             name: posName.trim(), qrcode: posQrCode,
-                            ...(nodeValue !== previousValue ? { value: nodeValue } : {}),
-                            directions: serializeNodeDirections(posDirections),
                             ...address,
                         });
                     } else {
-                        const nodesToUpdate = selectedList.map(cell => savedNodes[`map_${currentMapScopeId}:${cell}`]);
-                        if (nodesToUpdate.some(n => !n?.nodeId)) {
-                            throw new Error('Có ô được chọn chưa thuộc node đã lưu. Vui lòng lưu Module kho trước.');
-                        }
-                        const serializedDirs = serializeNodeDirections(posDirections);
-                        const results = await Promise.all(
-                            nodesToUpdate.map(n => saveTowerNode(id, n!.nodeId!, { directions: serializedDirs }))
-                        );
-                        const failed = results.find(r => typeof r === 'string' || (r && typeof r === 'object' && 'error' in r && Boolean((r as { error?: unknown }).error)));
-                        result = failed || { success: true };
+                        throw new Error('Vui lòng chọn 1 ô cụ thể để cập nhật thông tin vị trí.');
                     }
                 }
                 if (typeof result === 'string' || result?.error) {
@@ -1413,36 +1401,13 @@ function ProfileInner({
                                             <FormRow label="Tên vị trí" required>
                                                 <CustomInput disabled={!isSingleSelect} value={posName} onChange={e => setPosName(e.target.value)} placeholder="Nhập tên vị trí" />
                                             </FormRow>
-                                            <FormRow label="Giá trị điều phối">
-                                                <CustomInput disabled={!isSingleSelect} value={nodeValue} maxLength={255} onChange={e => setNodeValue(e.target.value)} placeholder="Mã điểm theo hệ thống thiết bị" />
-                                            </FormRow>
                                             <FormRow label="QR / Mã nhận diện">
                                                 <CustomInput disabled={!isSingleSelect} value={posQrCode} maxLength={255} onChange={e => setPosQrCode(e.target.value)} />
                                             </FormRow>
-                                            <FormRow label="Hướng đi tiếp">
-                                                <Select
-                                                    disabled={selectedCells.size === 0}
-                                                    mode="multiple"
-                                                    style={{ minHeight: 32 }}
-                                                    className="w-full !min-h-[32px] [&_.ant-select-selector]:!min-h-[32px] [&_.ant-select-selector]:!py-0 [&_.ant-select-selection-item]:!h-[22px] [&_.ant-select-selection-item]:!leading-[20px]"
-                                                    placeholder="Không có hướng đi tiếp"
-                                                    value={Object.entries(posDirections).filter(([, value]) => value).map(([key]) => key)}
-                                                    options={[{ value: 'up', label: 'Trên ↑' }, { value: 'right', label: 'Phải →' }, { value: 'down', label: 'Dưới ↓' }, { value: 'left', label: 'Trái ←' }]}
-                                                    onChange={(values: string[]) => setPosDirections({ up: values.includes('up'), right: values.includes('right'), down: values.includes('down'), left: values.includes('left') })}
-                                                />
-                                            </FormRow>
-                                            {/* <p className="text-[12px] text-gray-500">
-                                                {isMultiSelect
-                                                    ? `Đang chọn ${selectedCells.size} ô: Bấm Lưu sẽ cập nhật hàng loạt hướng đi tiếp cho tất cả các ô đã chọn.`
-                                                    : 'Hướng được phép đi tiếp từ node. Bỏ chọn tất cả không thay đổi chức năng của vị trí.'}
-                                            </p> */}
                                             {isSingleSelect && allLocations.some(l => l.node_id === savedNodes[`map_${currentMapScopeId}:${Array.from(selectedCells)[0]}`]?.nodeId && l.location_scope !== 'FLOOR') && <>
                                                 <FormRow label="Bên chứa" required><CustomInput value={sideCode} onChange={e => setSideCode(e.target.value)} /></FormRow>
                                                 <FormRow label="Mức khay" required><CustomInput type="number" min={1} value={levelNumber} onChange={e => setLevelNumber(e.target.value)} /></FormRow>
                                             </>}
-                                            {isSingleSelect && <FormRow label="Hình ảnh">
-                                                <img className="w-12 h-12" src={`/svgMap/${positionPreviewImg || 'node.svg'}`} alt="Hướng di chuyển" />
-                                            </FormRow>}
                                         </div>
                                     </div>
                                 )}

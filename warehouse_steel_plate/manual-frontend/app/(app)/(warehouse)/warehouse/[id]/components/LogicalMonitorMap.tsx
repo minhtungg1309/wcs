@@ -441,7 +441,9 @@ export default function LogicalMonitorMap({
                       <div className="flex items-center justify-between gap-2">
                         <Space size={6}>
                           <span className="font-semibold text-[#0F172A]">
-                            {tower.name} ({tower.code})
+                            {tower.name?.toUpperCase().includes(tower.code.toUpperCase())
+                              ? tower.name
+                              : `${tower.name} (${tower.code})`}
                           </span>
                           <Tag color={tower.status === "INACTIVE" ? "red" : "blue"} className="!m-0">
                             {tower.levels.length} tầng

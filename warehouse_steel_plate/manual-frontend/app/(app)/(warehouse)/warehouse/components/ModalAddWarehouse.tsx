@@ -45,6 +45,7 @@ export default function ModalAddWarehouse({
     control,
     handleSubmit,
     reset,
+    setValue,
     formState: { errors }, // Lấy đối tượng errors ra để hiển thị trạng thái lỗi
   } = useForm<FormValues>({
     resolver: zodResolver(schema),
@@ -229,7 +230,14 @@ export default function ModalAddWarehouse({
               render={(field) => (
                 <Radio.Group
                   value={field.value}
-                  onChange={(e) => field.onChange(e.target.value)}
+                  onChange={(e) => {
+                    const next = e.target.value as "WMS" | "WCS";
+                    field.onChange(next);
+                    setValue("warehouse_type", next === "WCS" ? "AUTOMATED" : "MANUAL");
+                    if (next === "WMS") {
+                      setValue("wcs_site_id", undefined);
+                    }
+                  }}
                 >
                   <Radio value="WCS">Đồng bộ từ WCS (Kho tự động / Tower)</Radio>
                   <Radio value="WMS">Thiết lập thủ công trên WMS</Radio>

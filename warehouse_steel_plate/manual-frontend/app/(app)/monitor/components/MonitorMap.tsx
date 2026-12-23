@@ -6,6 +6,7 @@ import { FullscreenOutlined, FullscreenExitOutlined, SwapOutlined } from '@ant-d
 import { getWarehouse } from '@/app/(app)/(warehouse)/warehouse/warehouseAcction';
 import { WarehouseConfigProvider, useWarehouseConfig } from '@/app/(app)/(warehouse)/warehouse/[id]/components/WarehouseContext';
 import WarehouseMap from '@/app/(app)/(warehouse)/warehouse/[id]/components/WarehouseMap';
+import LogicalMonitorMap from '@/app/(app)/(warehouse)/warehouse/[id]/components/LogicalMonitorMap';
 
 const WarehouseMap3D = dynamic(
     () => import('@/app/(app)/(warehouse)/warehouse/[id]/components/three/WarehouseMap3D'),
@@ -38,6 +39,8 @@ const MonitorMapInner: React.FC<MonitorMapInnerProps> = ({
 }) => {
     const { setActiveTab } = useWarehouseConfig();
     const [mode, setMode] = useState<'2D' | '3D'>('2D');
+    const activeWarehouse = warehouses.find((w: any) => String(w.id || w._id) === selectedWarehouseId);
+    const isWcsWarehouse = activeWarehouse?.map_source === 'WCS';
 
     useEffect(() => {
         onModeChange?.(mode);
@@ -107,7 +110,13 @@ const MonitorMapInner: React.FC<MonitorMapInnerProps> = ({
                 }
             >
                 {mode === '2D' ? (
-                    <WarehouseMap />
+                    isWcsWarehouse ? (
+                        <div className="h-full w-full overflow-auto p-3 bg-[#f8fafc]">
+                            <LogicalMonitorMap warehouseId={selectedWarehouseId} />
+                        </div>
+                    ) : (
+                        <WarehouseMap />
+                    )
                 ) : (
                     <WarehouseMap3D
                         onSwitchTo2D={() => setMode('2D')}
