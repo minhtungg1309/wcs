@@ -8,7 +8,14 @@ import type {
   PositionConfig,
   DirectionFlags,
 } from './warehouse-types';
-import type { TowerProps } from '../../warehouseAcction';
+export interface TowerProps {
+  id: string;
+  code: string;
+  name: string;
+  status?: string;
+  tower_order?: number;
+  max_capacity_kg?: number | null;
+}
 import type { MapView } from './map-coordinates';
 import {
   listWcsSites,
@@ -125,7 +132,6 @@ export interface WarehouseConfigContextType {
   setPosName: (n: string) => void;
   posQrCode: string;
   setPosQrCode: (q: string) => void;
-  zoneTypes: any[];
   warehouses: any[];
   restoreSnapshot: (snapshot: any) => void;
   isLoading: boolean;
@@ -196,7 +202,6 @@ export const WarehouseConfigProvider: React.FC<{
   const [allLocations, setAllLocations] = useState<any[]>([]);
   const [robotNodePositions] = useState<Record<string, string>>({});
   const [currentMapScopeId, setCurrentMapScopeId] = useState<string>('');
-  const [zoneTypes] = useState<any[]>([]);
   const [warehouses, setWarehouses] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [zonesToDelete, setZonesToDelete] = useState<string[]>([]);
@@ -653,7 +658,6 @@ export const WarehouseConfigProvider: React.FC<{
         setPosName,
         posQrCode,
         setPosQrCode,
-        zoneTypes,
         warehouses,
         restoreSnapshot,
         isLoading,

@@ -5,7 +5,6 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Menu, ConfigProvider } from 'antd';
 import DynamicIcon from '@/components/ui/DynamicIcon';
-import { useRealtime } from '../realtime/RealtimeProvider';
 
 interface MenuTreeItem {
     id: string;
@@ -92,29 +91,7 @@ const SideBar = ({ collapse, pathname: propPathname, menuItems, isAdmin = false,
             style: { cursor: 'default' },
         })), []);
 
-    const { pickingBadges } = useRealtime();
-
-    const getBadgeCount = React.useCallback((item: MenuTreeItem): number => {
-        const path = (item.path || '').toLowerCase();
-        const name = (item.name || '').toLowerCase();
-
-        if (path.includes('/stock_picking/receipts') || (name.includes('phiếu') && name.includes('nhập'))) {
-            return pickingBadges?.inbound || 0;
-        }
-        if (
-            path.includes('/stock_picking/delivery') ||
-            (name.includes('phiếu') && name.includes('xuất') && !name.includes('hủy'))
-        ) {
-            return pickingBadges?.outbound || 0;
-        }
-        if (path.includes('/stock_picking/transfer') || (name.includes('phiếu') && name.includes('chuyển'))) {
-            return pickingBadges?.transfer || 0;
-        }
-        if (path.includes('/stock_picking/disposal') || (name.includes('phiếu') && name.includes('hủy'))) {
-            return pickingBadges?.disposal || 0;
-        }
-        return 0;
-    }, [pickingBadges]);
+    const getBadgeCount = React.useCallback((_item: MenuTreeItem): number => 0, []);
 
     // ===== Chuyển đổi menu-tree thành cấu trúc Ant Design =====
     const buildMenuItems = useMemo(() => {

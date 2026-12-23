@@ -508,6 +508,34 @@ func (s *Server) handleUpsertTrafficZone(c *gin.Context) {
 	response.OK(c, tz)
 }
 
+// handleSetTrafficZoneLock godoc
+// @Summary      Toggle runtime is_locked on a traffic zone (allowed on DRAFT and PUBLISHED versions)
+// @Tags         Map · Traffic Zones
+// @Accept       json
+// @Produce      json
+// @Param        zone_id path string true "TrafficZone UUID"
+// @Success      200 {object} response.Envelope
+// @Router       /traffic-zones/{zone_id}/lock [patch]
+func (s *Server) handleSetTrafficZoneLock(c *gin.Context) {
+	zoneID, ok := parseUUIDParam(c, "zone_id")
+	if !ok {
+		return
+	}
+	var body struct {
+		IsLocked bool `json:"is_locked"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		response.Error(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	tz, err := s.mapSvc.SetTrafficZoneLock(c.Request.Context(), zoneID, body.IsLocked)
+	if err != nil {
+		response.DomainError(c, err)
+		return
+	}
+	response.OK(c, tz)
+}
+
 // handleDeleteTrafficZone godoc
 // @Summary      Delete traffic zone from DRAFT map version
 // @Tags         Map · Traffic Zones

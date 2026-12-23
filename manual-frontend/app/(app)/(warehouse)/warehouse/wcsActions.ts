@@ -336,6 +336,21 @@ export async function deleteWcsTrafficZone(
   }
 }
 
+export async function setWcsTrafficZoneLock(
+  zoneId: string,
+  isLocked: boolean,
+): Promise<ActionResult<WcsTrafficZone>> {
+  try {
+    const res = await wcsFetch<any>(`/traffic-zones/${zoneId}/lock`, {
+      method: 'PATCH',
+      body: JSON.stringify({ is_locked: isLocked }),
+    });
+    return { ok: true, data: normalizeTrafficZone(res) };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Không thể đổi trạng thái khóa vùng giao thông.' };
+  }
+}
+
 // ==========================================
 // 6. EXPORT LOCATIONS FOR WMS
 // ==========================================

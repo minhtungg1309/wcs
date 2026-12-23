@@ -91,6 +91,7 @@ func (s *Server) Routes() http.Handler {
 		// Traffic Zones
 		v1.GET("/map-versions/:version_id/traffic-zones", s.handleListTrafficZones)
 		v1.POST("/map-versions/:version_id/traffic-zones", s.handleUpsertTrafficZone)
+		v1.PATCH("/traffic-zones/:zone_id/lock", s.handleSetTrafficZoneLock)
 		v1.DELETE("/traffic-zones/:zone_id", s.handleDeleteTrafficZone)
 
 		// Export Locations & Map for WMS + Location Catalog Pairing

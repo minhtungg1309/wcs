@@ -141,6 +141,26 @@ func (r *MapRepository) ListOperationalAreas(ctx context.Context, siteID uuid.UU
 	return out, nil
 }
 
+func (r *MapRepository) CountOperationalAreaReferences(ctx context.Context, areaID uuid.UUID) (int64, error) {
+	const query = `
+SELECT (
+	(SELECT COUNT(*) FROM wcs.stations WHERE area_id = $1) +
+	(SELECT COUNT(*) FROM wcs.location_bindings WHERE area_id = $1) +
+	(SELECT COUNT(*) FROM wcs.devices WHERE area_id = $1)
+)`
+	var total int64
+	var row pgx.Row
+	if tx, ok := txFromContext(ctx); ok {
+		row = tx.QueryRow(ctx, query, areaID)
+	} else {
+		row = r.pool.QueryRow(ctx, query, areaID)
+	}
+	if err := row.Scan(&total); err != nil {
+		return 0, mapPGError(err)
+	}
+	return total, nil
+}
+
 func (r *MapRepository) DeleteOperationalArea(ctx context.Context, siteID, areaID uuid.UUID) error {
 	return mapPGError(queriesFor(ctx, r.q).DeleteOperationalArea(ctx, sqlcdb.DeleteOperationalAreaParams{
 		ID:     areaID,
@@ -424,6 +444,29 @@ func (r *MapRepository) ListTopologyLinksByVersion(ctx context.Context, mapVersi
 	return out, nil
 }
 
+func (r *MapRepository) GetTopologyLinkByID(ctx context.Context, id uuid.UUID) (domain.TopologyLink, error) {
+	const query = `
+SELECT id, map_version_id, from_station_id, to_station_id, link_type,
+       required_capabilities, travel_cost_ms, bidirectional, attributes, is_enabled
+FROM wcs.topology_links
+WHERE id = $1
+LIMIT 1`
+	var row pgx.Row
+	if tx, ok := txFromContext(ctx); ok {
+		row = tx.QueryRow(ctx, query, id)
+	} else {
+		row = r.pool.QueryRow(ctx, query, id)
+	}
+	var out domain.TopologyLink
+	if err := row.Scan(
+		&out.ID, &out.MapVersionID, &out.FromStationID, &out.ToStationID, &out.LinkType,
+		&out.RequiredCapabilities, &out.TravelCostMS, &out.Bidirectional, &out.Attributes, &out.IsEnabled,
+	); err != nil {
+		return domain.TopologyLink{}, mapPGError(err)
+	}
+	return out, nil
+}
+
 func (r *MapRepository) DeleteTopologyLink(ctx context.Context, id uuid.UUID) error {
 	return mapPGError(queriesFor(ctx, r.q).DeleteTopologyLink(ctx, id))
 }
@@ -434,7 +477,7 @@ func (r *MapRepository) UpsertTrafficZone(ctx context.Context, tz domain.Traffic
 		MapVersionID: tz.MapVersionID,
 		SubMapID:     toNullUUID(tz.SubMapID),
 		Code:         tz.Code,
-		ZoneType:     tz.ZoneType,
+		ZoneType:     string(tz.ZoneType),
 		MaxDevices:   int32(tz.MaxDevices),
 		NodeCodes:    nonNilStrings(tz.NodeCodes),
 		Geometry:     jsonOrEmpty(tz.Geometry),
@@ -452,6 +495,28 @@ func (r *MapRepository) GetTrafficZoneByID(ctx context.Context, id uuid.UUID) (d
 		return domain.TrafficZone{}, mapPGError(err)
 	}
 	return toDomainTrafficZone(row), nil
+}
+
+func (r *MapRepository) SetTrafficZoneLock(ctx context.Context, id uuid.UUID, locked bool) (domain.TrafficZone, error) {
+	const query = `
+UPDATE wcs.traffic_zones
+SET is_locked = $2
+WHERE id = $1
+RETURNING id, map_version_id, sub_map_id, code, zone_type, max_devices, node_codes, geometry, is_locked`
+	var row pgx.Row
+	if tx, ok := txFromContext(ctx); ok {
+		row = tx.QueryRow(ctx, query, id, locked)
+	} else {
+		row = r.pool.QueryRow(ctx, query, id, locked)
+	}
+	var out sqlcdb.WcsTrafficZone
+	if err := row.Scan(
+		&out.ID, &out.MapVersionID, &out.SubMapID, &out.Code, &out.ZoneType,
+		&out.MaxDevices, &out.NodeCodes, &out.Geometry, &out.IsLocked,
+	); err != nil {
+		return domain.TrafficZone{}, mapPGError(err)
+	}
+	return toDomainTrafficZone(out), nil
 }
 
 func (r *MapRepository) ListTrafficZonesByVersion(ctx context.Context, mapVersionID uuid.UUID) ([]domain.TrafficZone, error) {
@@ -564,6 +629,54 @@ WHERE lb.map_version_id = mv.id
 }
 
 func (r *MapRepository) UpsertLocationBinding(ctx context.Context, b domain.LocationBinding) (domain.LocationBinding, error) {
+	// If a binding with the same (map_version_id, physical_slot_ref) exists (e.g., user renamed location_code
+	// on a DRAFT), update it in place first so UUID and WMS pairing are preserved without unique violation.
+	const updateByPhys = `
+UPDATE wcs.location_bindings
+SET catalog_id           = COALESCE($3, catalog_id),
+    external_location_id = COALESCE($4, external_location_id),
+    location_code        = $5,
+    location_type        = $6,
+    binding_type         = $7,
+    area_id              = $8,
+    lane_code            = $9,
+    depth_index          = $10,
+    device_address       = $11,
+    max_weight_kg        = $12,
+    is_enabled           = $13,
+    updated_at           = NOW()
+WHERE map_version_id = $1
+  AND physical_slot_ref = $2
+RETURNING id, site_id, map_version_id, catalog_id, external_location_id,
+          location_code, location_type, binding_type, physical_slot_ref,
+          area_id, lane_code, depth_index, device_address, max_weight_kg, is_enabled, updated_at`
+
+	var updRow pgx.Row
+	if tx, ok := txFromContext(ctx); ok {
+		updRow = tx.QueryRow(ctx, updateByPhys,
+			b.MapVersionID, b.PhysicalSlotRef, toNullUUID(b.CatalogID), toPGText(b.ExternalLocationID),
+			b.LocationCode, string(b.LocationType), string(b.BindingType), b.AreaID,
+			toPGText(b.LaneCode), b.DepthIndex, jsonOrEmpty(b.DeviceAddress), toPGNumeric(b.MaxWeightKG), b.IsEnabled,
+		)
+	} else {
+		updRow = r.pool.QueryRow(ctx, updateByPhys,
+			b.MapVersionID, b.PhysicalSlotRef, toNullUUID(b.CatalogID), toPGText(b.ExternalLocationID),
+			b.LocationCode, string(b.LocationType), string(b.BindingType), b.AreaID,
+			toPGText(b.LaneCode), b.DepthIndex, jsonOrEmpty(b.DeviceAddress), toPGNumeric(b.MaxWeightKG), b.IsEnabled,
+		)
+	}
+	var updated sqlcdb.WcsLocationBinding
+	if err := updRow.Scan(
+		&updated.ID, &updated.SiteID, &updated.MapVersionID, &updated.CatalogID, &updated.ExternalLocationID,
+		&updated.LocationCode, &updated.LocationType, &updated.BindingType, &updated.PhysicalSlotRef,
+		&updated.AreaID, &updated.LaneCode, &updated.DepthIndex, &updated.DeviceAddress, &updated.MaxWeightKg,
+		&updated.IsEnabled, &updated.UpdatedAt,
+	); err == nil {
+		return toDomainLocationBinding(updated), nil
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return domain.LocationBinding{}, mapPGError(err)
+	}
+
 	row, err := queriesFor(ctx, r.q).UpsertLocationBinding(ctx, sqlcdb.UpsertLocationBindingParams{
 		ID:                 b.ID,
 		SiteID:             b.SiteID,
@@ -604,7 +717,23 @@ func (r *MapRepository) DeleteLocationBindingByID(ctx context.Context, id uuid.U
 }
 
 func (r *MapRepository) DeleteLocationBindingsBySubMap(ctx context.Context, subMapID uuid.UUID) error {
-	return mapPGError(queriesFor(ctx, r.q).DeleteLocationBindingsBySubMap(ctx, toNullUUID(&subMapID)))
+	// Only delete bindings exclusive to this sub_map (no access points on any other sub_map).
+	const query = `
+DELETE FROM wcs.location_bindings lb
+WHERE EXISTS (
+    SELECT 1 FROM wcs.binding_access_points bap
+    WHERE bap.binding_id = lb.id AND bap.sub_map_id = $1
+)
+AND NOT EXISTS (
+    SELECT 1 FROM wcs.binding_access_points bap2
+    WHERE bap2.binding_id = lb.id AND (bap2.sub_map_id IS NULL OR bap2.sub_map_id <> $1)
+)`
+	if tx, ok := txFromContext(ctx); ok {
+		_, err := tx.Exec(ctx, query, subMapID)
+		return mapPGError(err)
+	}
+	_, err := r.pool.Exec(ctx, query, subMapID)
+	return mapPGError(err)
 }
 
 func (r *MapRepository) InsertBindingAccessPoint(ctx context.Context, ap domain.BindingAccessPoint) (domain.BindingAccessPoint, error) {
@@ -779,7 +908,7 @@ func toDomainTrafficZone(row sqlcdb.WcsTrafficZone) domain.TrafficZone {
 		MapVersionID: row.MapVersionID,
 		SubMapID:     nullUUIDPtr(row.SubMapID),
 		Code:         row.Code,
-		ZoneType:     row.ZoneType,
+		ZoneType:     domain.TrafficZoneType(row.ZoneType),
 		MaxDevices:   int(row.MaxDevices),
 		NodeCodes:    row.NodeCodes,
 		Geometry:     row.Geometry,

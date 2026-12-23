@@ -1,6 +1,8 @@
 'use client';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { getMapEditingTab } from './manual-warehouse-config';
+function getMapEditingTab(tab: 'grid' | 'module' | 'region' | 'area' | 'position', mapView?: string) {
+  return mapView === 'ELEVATION' && tab === 'module' ? 'region' : tab;
+}
 import { projectRow, locationMatchesNode } from './map-coordinates';
 import { useWarehouseConfig } from './WarehouseContext';
 import { hasAnyDirection, getSelectedTileName, AreaConfig, PositionConfig } from './warehouse-types';

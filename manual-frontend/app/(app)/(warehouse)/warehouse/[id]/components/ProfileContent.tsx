@@ -4,6 +4,7 @@ import React, { useState, useMemo, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   Button,
+  Checkbox,
   Collapse,
   Segmented,
   Switch,
@@ -36,6 +37,7 @@ import CustomSelect from "@/components/ui/CustomSelect";
 import { OverlayScrollbarsComponent } from "overlayscrollbars-react";
 import LoadingComponent from "@/components/ui/LoadingComponent";
 import WarehouseMap from "./WarehouseMap";
+import OperationalAreasModal from "./OperationalAreasModal";
 import ElevationPreviewMap from "./ElevationPreviewMap";
 import { WarehouseConfigProvider, useWarehouseConfig } from "./WarehouseContext";
 import {
@@ -58,6 +60,7 @@ import {
   deleteWcsTopologyLink,
   upsertWcsTrafficZone,
   deleteWcsTrafficZone,
+  setWcsTrafficZoneLock,
   exportWcsLocations,
 } from "../../wcsActions";
 import type {
@@ -71,7 +74,6 @@ import type {
 import {
   BINDING_TYPE_OPTIONS,
   buildSubMapCanvasNodes,
-  buildZonesFromCanvasNodes,
   cloneSubMapLayout,
   getSubMapGridSpec,
   LOCATION_TYPE_OPTIONS,
@@ -81,7 +83,7 @@ import {
   STATION_TYPE_OPTIONS,
   TRAFFIC_ZONE_TYPE_OPTIONS,
   ZONE_TYPE_PRESETS,
-  type WcsFloorZone,
+  type WcsPositionConfig,
 } from "./wcs-map-adapter";
 
 const collapseStyles = {
@@ -228,9 +230,10 @@ function ProfileInner({ id }: { id: string }) {
     bidirectional: true,
   });
 
-  // --- Tab 2 (area = "Khu vực"): Named Zone cards (like manual-snoul) + Traffic Zones ---
-  const [floorZones, setFloorZones] = useState<WcsFloorZone[]>([]);
-  const [zoneCollapseKeys, setZoneCollapseKeys] = useState<string[]>([]);
+  // --- Tab 2 (area = "Vẽ ô"): Direct Cell Brush Palette ---
+  const [brushAreaId, setBrushAreaId] = useState<string>("");
+  const [activeBrushKey, setActiveBrushKey] = useState<string>("STORAGE");
+  const [areasModalOpen, setAreasModalOpen] = useState<boolean>(false);
   const [tzForm, setTzForm] = useState<{
     code: string;
     zone_type: string;
@@ -267,7 +270,11 @@ function ProfileInner({ id }: { id: string }) {
   const [bindingDepth, setBindingDepth] = useState<number>(1);
   const [bindingMaxWeight, setBindingMaxWeight] = useState<string>("");
   const [bindingStationCode, setBindingStationCode] = useState<string>("");
+  const [bindingSide, setBindingSide] = useState<string>("");
+  const [bindingLevel, setBindingLevel] = useState<number | null>(null);
+  const [bindingHandoffDir, setBindingHandoffDir] = useState<string>("INOUT");
   const [bindingDeviceAddr, setBindingDeviceAddr] = useState<string>("");
+  const [applyDirsToMulti, setApplyDirsToMulti] = useState<boolean>(false);
 
   const displayWarehouseName =
     warehouseName || wcsSite?.name || searchParams?.get("name") || "";
@@ -290,11 +297,9 @@ function ProfileInner({ id }: { id: string }) {
 
   const currentIsFloorLayer = isFloorLayer(currentSubMap);
 
-  // Sync Layer form & Zone cards when switching active floor/submap or reloading snapshot
+  // Sync Layer form & default brush area when switching active floor/submap or reloading snapshot
   useEffect(() => {
     if (!currentSubMap) {
-      setFloorZones([]);
-      setZoneCollapseKeys([]);
       return;
     }
     const spec = getSubMapGridSpec(currentSubMap);
@@ -309,95 +314,143 @@ function ProfileInner({ id }: { id: string }) {
       cell_mm: spec.cellMM,
       coordinate_system: currentSubMap.coordinate_system,
     });
-  }, [currentSubMap]);
+    setBrushAreaId((prev) => currentSubMap.area_id || prev || wcsAreas[0]?.id || "");
+    setActiveBrushKey((prev) => prev || (isFloor ? "MOVING" : "STORAGE"));
+    setSelectedCells(new Set());
+  }, [currentSubMap, wcsAreas]);
 
-  // Rebuild Zone list from snapshot nodes whenever floor changes or snapshot reloads
+  // Keep canvas in multi-cell drag selection mode while on "Vẽ ô" tab in DRAFT
   useEffect(() => {
-    if (!currentSubMap || !wcsSnapshot) {
-      setFloorZones([]);
+    if (sidebarTab === "area" && isDraftVersion && currentSubMap) {
+      setEditingId("brush_mode");
+    }
+  }, [sidebarTab, isDraftVersion, currentSubMap, setEditingId]);
+
+  const currentFloorSummary = useMemo(() => {
+    if (!currentSubMap) return { total: 0, byPointType: {} as Record<string, number>, stations: 0, bindings: 0 };
+    const prefix = `map_${currentSubMap.id}:`;
+    const byPointType: Record<string, number> = {};
+    let total = 0;
+    let stations = 0;
+    let bindings = 0;
+    Object.entries(savedNodes).forEach(([k, cfg]) => {
+      if (!k.startsWith(prefix)) return;
+      total++;
+      const pt = (cfg.wcs?.point_type || cfg.pointType || "ROUTE").toUpperCase();
+      byPointType[pt] = (byPointType[pt] || 0) + 1;
+      if (cfg.wcs?.station) stations++;
+      if (cfg.wcs?.binding) bindings++;
+    });
+    return { total, byPointType, stations, bindings };
+  }, [savedNodes, currentSubMap]);
+
+  // Apply the active brush (or ERASER) to all currently selected cells on the canvas
+  const handleApplyBrush = () => {
+    if (!isDraftVersion || !currentSubMap || selectedCells.size === 0) return;
+    const prefix = `map_${currentSubMap.id}:`;
+
+    if (activeBrushKey === "ERASE") {
+      setCanvasNodes((prev) => {
+        const next = { ...prev };
+        selectedCells.forEach((cell) => delete next[`${prefix}${cell}`]);
+        return next;
+      });
+      setHasLayoutDirty(true);
+      notify.success(`Đã xóa ${selectedCells.size} ô (bấm Lưu để ghi lên WCS).`);
+      setSelectedCells(new Set());
       return;
     }
-    const built = buildSubMapCanvasNodes(wcsSnapshot, currentSubMap);
-    const zones = buildZonesFromCanvasNodes(currentSubMap.id, built.nodes);
-    setFloorZones(zones);
-    setEditingId(null);
-    setSelectedCells(new Set());
-  }, [currentSubMap, wcsSnapshot]);
 
-  // Helper: sync a zone's cells onto the 2D canvas immediately
-  const syncZoneToCanvas = (zone: WcsFloorZone, prevCells?: string[]) => {
-    if (!currentSubMap) return;
-    const prefix = `map_${currentSubMap.id}:`;
+    const preset = ZONE_TYPE_PRESETS.find((p) => p.key === activeBrushKey);
+    if (!preset) return;
+
+    const resolvedAreaId = brushAreaId || currentSubMap.area_id || "";
+    if ((preset.stationType || preset.locationType) && !resolvedAreaId) {
+      notify.warning("Vui lòng chọn Khu vận hành (Operational Area) trước khi tô ô có Trạm hoặc Vị trí.");
+      return;
+    }
+
+    const brushArea = resolvedAreaId ? areaById.get(resolvedAreaId) : undefined;
+    const towerCode =
+      (typeof brushArea?.attributes?.tower_code === "string" && brushArea.attributes.tower_code) ||
+      (brushArea?.code?.toUpperCase().startsWith("TOWER-")
+        ? brushArea.code.slice(6).toUpperCase()
+        : "");
+
     const { cellMM } = getSubMapGridSpec(currentSubMap);
     const zMM = (Math.max(1, currentSubMap.floor_no) - 1) * 1000;
-    const newSet = new Set(zone.nodes);
 
     setCanvasNodes((prev) => {
       const next = { ...prev };
-      // Remove cells deselected from this zone
-      (prevCells || []).forEach((cell) => {
-        if (!newSet.has(cell)) {
-          const fullKey = `${prefix}${cell}`;
-          if (next[fullKey]?.wcs?.zone_id === zone.id || next[fullKey]?.zoneId === zone.id) {
-            delete next[fullKey];
-          }
-        }
-      });
-
-      // Upsert cells belonging to this zone
-      zone.nodes.forEach((cell) => {
+      selectedCells.forEach((cell) => {
         const [r, c] = cell.split(",").map(Number);
         const fullKey = `${prefix}${cell}`;
         const existing = next[fullKey];
         const code = existing?.code || `${currentSubMap.code}-R${r + 1}C${c + 1}`;
         const dirs = existing?.directions || { up: false, right: false, down: false, left: false };
 
-        const station = zone.stationType
-          ? existing?.wcs?.station || {
-              code: `ST-${code}`,
-              station_type: zone.stationType,
-              carry_mode: "CARRY_LOAD",
-              capacity: 1,
+        const station = preset.stationType
+          ? {
+              ...(existing?.wcs?.station || {
+                code: `ST-${code}`,
+                station_type: preset.stationType,
+                carry_mode: "CARRY_LOAD",
+                capacity: 1,
+              }),
+              station_type: preset.stationType,
+              ...(resolvedAreaId ? { area_id: resolvedAreaId } : {}),
             }
           : null;
 
-        const binding = zone.locationType
-          ? existing?.wcs?.binding || {
-              location_code: code,
-              location_type: zone.locationType,
-              binding_type: zone.bindingType || "GRAPH_NODE",
-              physical_slot_ref: `${zone.code || zone.pointType}:${code}`,
-              station_code: station?.code,
-              depth_index: 1,
+        const defaultAddr: Record<string, any> = {
+          ...(existing?.wcs?.binding?.device_address || {}),
+          ...(towerCode ? { tower: towerCode } : {}),
+          level: existing?.wcs?.binding?.device_address?.level ?? currentSubMap.floor_no,
+        };
+        if (preset.locationType === "HANDOFF" && !defaultAddr.handoff_direction) {
+          defaultAddr.handoff_direction =
+            preset.key === "INBOUND" || preset.key === "OUTBOUND" ? preset.key : "INOUT";
+        }
+
+        const binding = preset.locationType
+          ? {
+              ...(existing?.wcs?.binding || {
+                location_code: code,
+                location_type: preset.locationType,
+                binding_type: preset.bindingType || "GRAPH_NODE",
+                physical_slot_ref: `${preset.key}:${code}`,
+                station_code: station?.code,
+                depth_index: 1,
+              }),
+              location_type: preset.locationType,
+              binding_type: preset.bindingType || existing?.wcs?.binding?.binding_type || "GRAPH_NODE",
+              ...(resolvedAreaId ? { area_id: resolvedAreaId } : {}),
+              device_address: defaultAddr,
             }
           : null;
 
         next[fullKey] = {
           key: fullKey,
-          regionId: currentSubMap.area_id || "",
+          regionId: resolvedAreaId,
           nodeType: currentIsFloorLayer ? "FLOOR" : "TOWER",
-          pointType: zone.pointType,
+          pointType: preset.pointType,
           name: binding?.location_code || code,
           code,
           qrCode: binding?.physical_slot_ref || "",
           value: station?.code || "",
-          areaType: zone.areaType,
+          areaType: preset.areaType,
           directions: dirs,
-          imgName: getSelectedTileName(dirs, zone.areaType),
+          imgName: getSelectedTileName(dirs, preset.areaType),
           isNew: false,
           cellKeys: [cell],
           nodeId: existing?.nodeId,
-          zoneId: zone.id,
           x: (currentSubMap.origin_x_mm || 0) + c * cellMM,
           y: (currentSubMap.origin_y_mm || 0) + r * cellMM,
           z: zMM,
           wcs: {
-            point_type: zone.pointType,
+            point_type: preset.pointType,
             heading_deg: existing?.wcs?.heading_deg ?? 0,
             is_enabled: existing?.wcs?.is_enabled ?? true,
-            zone_id: zone.id,
-            zone_code: zone.code,
-            zone_name: zone.name,
             station,
             binding,
           },
@@ -406,25 +459,9 @@ function ProfileInner({ id }: { id: string }) {
       return next;
     });
     setHasLayoutDirty(true);
+    notify.success(`Đã tô ${selectedCells.size} ô bằng mẫu "${preset.label.split("(")[0].trim()}" (bấm Lưu để ghi lên WCS).`);
+    setSelectedCells(new Set());
   };
-
-  // Real-time sync when dragging/selecting cells on the map in "Khu vực" tab (exact manual-snoul pattern!)
-  useEffect(() => {
-    if (activeTab !== "area" || !editingId || !isDraftVersion) return;
-    const currentKeys = Array.from(selectedCells);
-    const targetZone = floorZones.find((z) => z.id === editingId);
-    if (!targetZone) return;
-
-    const isChanged =
-      targetZone.nodes.length !== currentKeys.length ||
-      targetZone.nodes.some((k, i) => k !== currentKeys[i]);
-    if (!isChanged) return;
-
-    const prevNodes = targetZone.nodes;
-    const updatedZone: WcsFloorZone = { ...targetZone, nodes: currentKeys };
-    setFloorZones((prev) => prev.map((z) => (z.id === editingId ? updatedZone : z)));
-    syncZoneToCanvas(updatedZone, prevNodes);
-  }, [selectedCells, editingId, activeTab, isDraftVersion]);
 
   // Sync cell inspector in "Vị trí" tab
   useEffect(() => {
@@ -464,12 +501,12 @@ function ProfileInner({ id }: { id: string }) {
       }
 
       if (cfg.wcs?.binding) {
+        const addr = (cfg.wcs.binding.device_address || {}) as Record<string, any>;
         setCellAreaId(
           cfg.wcs.binding.area_id ||
             cfg.wcs.station?.area_id ||
             cfg.regionId ||
             currentSubMap?.area_id ||
-            wcsAreas[0]?.id ||
             "",
         );
         setHasBinding(true);
@@ -485,6 +522,13 @@ function ProfileInner({ id }: { id: string }) {
             : "",
         );
         setBindingStationCode(cfg.wcs.binding.station_code || "");
+        setBindingSide(typeof addr.side === "string" ? addr.side : "");
+        setBindingLevel(
+          typeof addr.level === "number" ? addr.level : currentSubMap?.floor_no ?? null,
+        );
+        setBindingHandoffDir(
+          typeof addr.handoff_direction === "string" ? addr.handoff_direction : "INOUT",
+        );
         setBindingDeviceAddr(
           cfg.wcs.binding.device_address
             ? JSON.stringify(cfg.wcs.binding.device_address)
@@ -495,7 +539,6 @@ function ProfileInner({ id }: { id: string }) {
           cfg.wcs?.station?.area_id ||
             cfg.regionId ||
             currentSubMap?.area_id ||
-            wcsAreas[0]?.id ||
             "",
         );
         setHasBinding(false);
@@ -507,8 +550,12 @@ function ProfileInner({ id }: { id: string }) {
         setBindingDepth(1);
         setBindingMaxWeight("");
         setBindingStationCode("");
+        setBindingSide("");
+        setBindingLevel(currentSubMap?.floor_no ?? null);
+        setBindingHandoffDir("INOUT");
         setBindingDeviceAddr("");
       }
+      setApplyDirsToMulti(false);
     } else {
       const [r, c] = firstCell.split(",").map(Number);
       const prefix = currentSubMap?.code || "L1";
@@ -517,7 +564,7 @@ function ProfileInner({ id }: { id: string }) {
       setCellCode(autoCode);
       setCellHeading(0);
       setCellEnabled(true);
-      setCellAreaId(currentSubMap?.area_id || wcsAreas[0]?.id || "");
+      setCellAreaId(currentSubMap?.area_id || "");
       setPosDirections({ up: false, right: false, down: false, left: false });
       setHasStation(false);
       setStationCode(`ST-${autoCode}`);
@@ -531,7 +578,11 @@ function ProfileInner({ id }: { id: string }) {
       setBindingDepth(1);
       setBindingMaxWeight("");
       setBindingStationCode("");
+      setBindingSide("");
+      setBindingLevel(currentSubMap?.floor_no ?? null);
+      setBindingHandoffDir("INOUT");
       setBindingDeviceAddr("");
+      setApplyDirsToMulti(false);
     }
   }, [selectedCells, activeTab, savedNodes, currentMapScopeId, currentSubMap, currentIsFloorLayer, setPosDirections]);
 
@@ -653,6 +704,20 @@ function ProfileInner({ id }: { id: string }) {
         is_locked: false,
       });
       refreshFloor();
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const handleToggleTrafficZoneLock = async (zoneId: string, nextLocked: boolean) => {
+    setActionLoading(`lock-tz-${zoneId}`);
+    try {
+      const res = await setWcsTrafficZoneLock(zoneId, nextLocked);
+      if (!res.ok) notify.error(res.error);
+      else {
+        notify.success(nextLocked ? "Đã khóa vùng giao thông." : "Đã mở khóa vùng giao thông.");
+        refreshFloor();
+      }
     } finally {
       setActionLoading(null);
     }
@@ -911,70 +976,6 @@ function ProfileInner({ id }: { id: string }) {
   };
 
   // ==========================================
-  // TAB 2 ("Khu vực"): ZONE COLLAPSE CARD HANDLERS (exact manual-snoul pattern!)
-  // ==========================================
-
-  const handleEditZone = (zone: WcsFloorZone) => {
-    setEditingId(zone.id);
-    setSelectedCells(new Set(zone.nodes));
-    setInitialEditingKeys(new Set(zone.nodes));
-    setZoneCollapseKeys([zone.id]);
-  };
-
-  const handleAddZone = () => {
-    if (!isDraftVersion || !currentSubMap) return;
-    const defaultPreset = currentIsFloorLayer ? ZONE_TYPE_PRESETS[2] : ZONE_TYPE_PRESETS[0];
-    const newId = genZoneId();
-    const idx = floorZones.length + 1;
-    const newZone: WcsFloorZone = {
-      id: newId,
-      name: `Khu vực ${idx}`,
-      code: `${currentSubMap.code}-Z${idx}`,
-      pointType: defaultPreset.pointType,
-      areaType: defaultPreset.areaType,
-      locationType: defaultPreset.locationType,
-      bindingType: defaultPreset.bindingType,
-      stationType: defaultPreset.stationType,
-      nodes: [],
-      isNew: true,
-    };
-    setFloorZones((prev) => [...prev, newZone]);
-    setEditingId(newId);
-    setSelectedCells(new Set());
-    setInitialEditingKeys(new Set());
-    setZoneCollapseKeys([newId]);
-  };
-
-  const handleUpdateZoneMeta = (zoneId: string, patch: Partial<WcsFloorZone>) => {
-    setFloorZones((prev) =>
-      prev.map((z) => {
-        if (z.id !== zoneId) return z;
-        const updated = { ...z, ...patch };
-        if (updated.nodes.length > 0) {
-          syncZoneToCanvas(updated, updated.nodes);
-        }
-        return updated;
-      }),
-    );
-  };
-
-  const handleRemoveZone = (zone: WcsFloorZone) => {
-    if (!currentSubMap) return;
-    const prefix = `map_${currentSubMap.id}:`;
-    setCanvasNodes((prev) => {
-      const next = { ...prev };
-      zone.nodes.forEach((cell) => delete next[`${prefix}${cell}`]);
-      return next;
-    });
-    setFloorZones((prev) => prev.filter((z) => z.id !== zone.id));
-    if (editingId === zone.id) {
-      setEditingId(null);
-      setSelectedCells(new Set());
-    }
-    setHasLayoutDirty(true);
-  };
-
-  // ==========================================
   // TAB 3 ("Vị trí"): CELL EDITING & ATOMIC SAVE
   // ==========================================
 
@@ -983,20 +984,26 @@ function ProfileInner({ id }: { id: string }) {
     const prefix = `map_${currentSubMap.id}:`;
     setCanvasNodes((prev) => {
       const next = { ...prev };
-      const coords = new Set<string>();
-      Object.keys(next).forEach((k) => {
-        if (k.startsWith(prefix)) coords.add(k.slice(prefix.length));
+      const nodeByCoord = new Map<string, WcsPositionConfig>();
+      Object.entries(next).forEach(([k, cfg]) => {
+        if (k.startsWith(prefix)) nodeByCoord.set(k.slice(prefix.length), cfg);
       });
-      coords.forEach((coord) => {
+      // Never blindly connect two adjacent STORAGE cells back-to-back.
+      const canConnect = (a: WcsPositionConfig, b?: WcsPositionConfig) => {
+        if (!b) return false;
+        const ptA = (a.wcs?.point_type || a.pointType || "ROUTE").toUpperCase();
+        const ptB = (b.wcs?.point_type || b.pointType || "ROUTE").toUpperCase();
+        if (ptA === "STORAGE" && ptB === "STORAGE") return false;
+        return true;
+      };
+      nodeByCoord.forEach((cfg, coord) => {
         const fullKey = `${prefix}${coord}`;
-        const cfg = next[fullKey];
-        if (!cfg) return;
         const [r, c] = coord.split(",").map(Number);
         const dirs: DirectionFlags = {
-          up: coords.has(`${r - 1},${c}`),
-          right: coords.has(`${r},${c + 1}`),
-          down: coords.has(`${r + 1},${c}`),
-          left: coords.has(`${r},${c - 1}`),
+          up: canConnect(cfg, nodeByCoord.get(`${r - 1},${c}`)),
+          right: canConnect(cfg, nodeByCoord.get(`${r},${c + 1}`)),
+          down: canConnect(cfg, nodeByCoord.get(`${r + 1},${c}`)),
+          left: canConnect(cfg, nodeByCoord.get(`${r},${c - 1}`)),
         };
         const areaType = cfg.areaType || pointTypeToAreaType(cfg.wcs?.point_type || cfg.pointType);
         next[fullKey] = {
@@ -1008,7 +1015,7 @@ function ProfileInner({ id }: { id: string }) {
       return next;
     });
     setHasLayoutDirty(true);
-    notify.success("Đã tự động nối hướng đi giữa các ô kề nhau (bấm Lưu để ghi lên WCS).");
+    notify.success("Đã tự động nối hướng đi (bỏ qua nối trực tiếp giữa 2 ô STORAGE; bấm Lưu để ghi lên WCS).");
   };
 
   const handleApplySelectedCells = () => {
@@ -1024,10 +1031,16 @@ function ProfileInner({ id }: { id: string }) {
       }
     }
 
+    if ((hasStation || hasBinding) && !cellAreaId && !currentSubMap.area_id) {
+      notify.warning("Vui lòng chọn Khu vận hành (Operational Area) cho Trạm / Vị trí trên tầng chung.");
+      return;
+    }
+
     const prefix = `map_${currentSubMap.id}:`;
     const areaType = pointTypeToAreaType(cellPointType);
     const { cellMM } = getSubMapGridSpec(currentSubMap);
     const zMM = (Math.max(1, currentSubMap.floor_no) - 1) * 1000;
+    const shouldOverwriteDirs = selectedCells.size === 1 || applyDirsToMulti;
 
     setCanvasNodes((prev) => {
       const next = { ...prev };
@@ -1048,8 +1061,29 @@ function ProfileInner({ id }: { id: string }) {
           existing?.wcs?.station?.area_id ||
           existing?.regionId ||
           currentSubMap.area_id ||
-          wcsAreas[0]?.id ||
           "";
+
+        const resolvedArea = resolvedAreaId ? areaById.get(resolvedAreaId) : undefined;
+        const towerCode =
+          (typeof resolvedArea?.attributes?.tower_code === "string" && resolvedArea.attributes.tower_code) ||
+          (resolvedArea?.code?.toUpperCase().startsWith("TOWER-")
+            ? resolvedArea.code.slice(6).toUpperCase()
+            : "");
+
+        const mergedDeviceAddr: Record<string, any> = {
+          ...(parsedDeviceAddr || existing?.wcs?.binding?.device_address || {}),
+        };
+        if (towerCode) mergedDeviceAddr.tower = towerCode;
+        if (bindingSide.trim()) mergedDeviceAddr.side = bindingSide.trim().toUpperCase();
+        if (bindingLevel != null && Number.isFinite(bindingLevel)) {
+          mergedDeviceAddr.level = bindingLevel;
+        } else if (mergedDeviceAddr.level == null) {
+          mergedDeviceAddr.level = currentSubMap.floor_no;
+        }
+        if (bindingLocType === "HANDOFF" && bindingHandoffDir) {
+          mergedDeviceAddr.handoff_direction = bindingHandoffDir;
+        }
+        mergedDeviceAddr.depth = Math.max(1, Number(bindingDepth) || 1);
 
         const nextStation = hasStation
           ? {
@@ -1081,9 +1115,16 @@ function ProfileInner({ id }: { id: string }) {
               lane_code: bindingLaneCode.trim() || null,
               depth_index: Math.max(1, Number(bindingDepth) || 1),
               max_weight_kg: bindingMaxWeight.trim() ? Number(bindingMaxWeight.trim()) : null,
-              device_address: parsedDeviceAddr,
+              device_address: Object.keys(mergedDeviceAddr).length > 0 ? mergedDeviceAddr : null,
+              ...(existing?.wcs?.binding?.extra_access_points?.length
+                ? { extra_access_points: existing.wcs.binding.extra_access_points }
+                : {}),
             }
           : null;
+
+        const nextDirs = shouldOverwriteDirs
+          ? { ...posDirections }
+          : existing?.directions || { up: false, right: false, down: false, left: false };
 
         next[fullKey] = {
           key: fullKey,
@@ -1094,18 +1135,16 @@ function ProfileInner({ id }: { id: string }) {
           code: resolvedCode,
           qrCode: nextBinding?.physical_slot_ref || "",
           value: nextStation?.code || "",
-          areaType: existing?.areaType || areaType,
-          directions: { ...posDirections },
-          imgName: getSelectedTileName(posDirections, existing?.areaType || areaType),
+          areaType,
+          directions: nextDirs,
+          imgName: getSelectedTileName(nextDirs, areaType),
           isNew: false,
           cellKeys: [cell],
           nodeId: existing?.nodeId,
-          zoneId: existing?.zoneId,
           x: (currentSubMap.origin_x_mm || 0) + c * cellMM,
           y: (currentSubMap.origin_y_mm || 0) + r * cellMM,
           z: zMM,
           wcs: {
-            ...(existing?.wcs || {}),
             point_type: cellPointType,
             heading_deg: Number(cellHeading) || 0,
             is_enabled: cellEnabled,
@@ -1119,6 +1158,69 @@ function ProfileInner({ id }: { id: string }) {
 
     setHasLayoutDirty(true);
     notify.success(`Đã cập nhật ${selectedCells.size} ô (bấm Lưu để ghi lên WCS).`);
+  };
+
+  const handleReassignAreaOnly = () => {
+    if (!isDraftVersion || !currentSubMap || selectedCells.size === 0) return;
+    if (!cellAreaId) {
+      notify.warning("Vui lòng chọn Khu vận hành mới trước khi đổi.");
+      return;
+    }
+    const targetArea = areaById.get(cellAreaId);
+    const towerCode =
+      (typeof targetArea?.attributes?.tower_code === "string" && targetArea.attributes.tower_code) ||
+      (targetArea?.code?.toUpperCase().startsWith("TOWER-")
+        ? targetArea.code.slice(6).toUpperCase()
+        : "");
+    const prefix = `map_${currentSubMap.id}:`;
+    let updatedCount = 0;
+
+    setCanvasNodes((prev) => {
+      const next = { ...prev };
+      selectedCells.forEach((cell) => {
+        const fullKey = `${prefix}${cell}`;
+        const existing = next[fullKey];
+        if (!existing) return;
+        updatedCount++;
+        const nextStation = existing.wcs?.station
+          ? { ...existing.wcs.station, area_id: cellAreaId }
+          : existing.wcs?.station ?? null;
+        const nextBinding = existing.wcs?.binding
+          ? {
+              ...existing.wcs.binding,
+              area_id: cellAreaId,
+              device_address: (() => {
+                const addr = { ...(existing.wcs.binding.device_address || {}) };
+                if (towerCode) addr.tower = towerCode;
+                else delete addr.tower;
+                return Object.keys(addr).length > 0 ? addr : null;
+              })(),
+            }
+          : existing.wcs?.binding ?? null;
+
+        next[fullKey] = {
+          ...existing,
+          regionId: cellAreaId,
+          wcs: existing.wcs
+            ? {
+                ...existing.wcs,
+                station: nextStation,
+                binding: nextBinding,
+              }
+            : existing.wcs,
+        };
+      });
+      return next;
+    });
+
+    if (updatedCount > 0) {
+      setHasLayoutDirty(true);
+      notify.success(
+        `Đã chuyển ${updatedCount} ô sang khu "${targetArea?.code || cellAreaId}" (giữ nguyên loại ô & hướng đi; bấm Lưu để ghi lên WCS).`,
+      );
+    } else {
+      notify.warning("Các ô đang chọn chưa có node nào trên bản đồ.");
+    }
   };
 
   const handleClearSelectedCells = () => {
@@ -1167,10 +1269,6 @@ function ProfileInner({ id }: { id: string }) {
 
   const handleFooterCancel = () => {
     discardUnsaved();
-    if (currentSubMap && wcsSnapshot) {
-      setFloorZones(buildZonesFromCanvasNodes(currentSubMap.id, savedNodes));
-    }
-    setEditingId(null);
     setSelectedCells(new Set());
   };
 
@@ -1683,190 +1781,151 @@ function ProfileInner({ id }: { id: string }) {
                     </div>
                   )}
 
-                  {/* TAB 2: VẼ Ô NHANH (Nhóm vẽ Node / Trạm / Vị trí WMS) */}
+                  {/* TAB 2: BẢNG CỌ VẼ Ô TRỰC TIẾP (không lưu "Khu vực ảo" vào DB) */}
                   {sidebarTab === "area" && (
-                    <div className="flex flex-col gap-3">
-                      <Collapse
-                        activeKey={zoneCollapseKeys}
-                        onChange={(k) => setZoneCollapseKeys(k as string[])}
-                        expandIcon={({ isActive }) => (
-                          <DownOutlined
-                            rotate={isActive ? -180 : 0}
-                            style={{ color: "#076EB8", fontSize: 12 }}
+                    <div
+                      className="flex flex-col gap-3 bg-white p-3.5 rounded-[8px]"
+                      style={{
+                        border: "0.5px solid #076EB8",
+                        boxShadow: "0px 4px 4px 0px rgba(0, 0, 0, 0.05)",
+                      }}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-[13px] font-semibold text-[#076EB8]">
+                          Cọ vẽ nhanh lên mặt cắt tầng
+                        </span>
+                        <Tag color="blue" style={{ margin: 0 }}>
+                          {currentFloorSummary.total} node
+                        </Tag>
+                      </div>
+
+                      <FormRow label="1. Khu vận hành" required>
+                        <div className="flex items-center gap-1.5 w-full">
+                          <Select
+                            disabled={!isDraftVersion}
+                            className="flex-1 min-w-0"
+                            placeholder="Chọn khu (VD: TOWER-M1, FLOOR-AMR)"
+                            value={brushAreaId || currentSubMap?.area_id || undefined}
+                            onChange={(v) => setBrushAreaId(v)}
+                            options={wcsAreas.map((a) => ({
+                              value: a.id,
+                              label: `${a.code} · ${a.name} (${a.area_type})`,
+                            }))}
                           />
-                        )}
-                        expandIconPlacement="end"
-                        collapsible="header"
-                        style={{ background: "transparent", border: "none" }}
-                        styles={collapseStyles}
-                        items={floorZones.map((zone, idx) => {
-                          const isEditingThis = editingId === zone.id;
-                          const matchedPreset =
-                            ZONE_TYPE_PRESETS.find(
-                              (p) =>
-                                p.pointType === zone.pointType && p.areaType === zone.areaType,
-                            ) || ZONE_TYPE_PRESETS.find((p) => p.pointType === zone.pointType);
+                          <Tooltip title="Thêm / Quản lý Khu vận hành">
+                            <Button
+                              icon={<PlusOutlined />}
+                              onClick={() => setAreasModalOpen(true)}
+                            />
+                          </Tooltip>
+                        </div>
+                      </FormRow>
 
-                          return {
-                            key: zone.id,
-                            label: (
-                              <div
-                                className="w-full flex items-center justify-between pr-2"
-                                onClick={() => {
-                                  if (isDraftVersion && !isEditingThis) handleEditZone(zone);
-                                }}
+                      <div className="space-y-1.5">
+                        <span className="text-[12px] font-medium text-[#374151]">
+                          2. Chọn mẫu tô ô (quét chọn ô trên bản đồ rồi bấm Áp dụng):
+                        </span>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {ZONE_TYPE_PRESETS.map((preset) => {
+                            const active = activeBrushKey === preset.key;
+                            const shortName = preset.label.split("(")[0].trim();
+                            return (
+                              <button
+                                key={preset.key}
+                                type="button"
+                                disabled={!isDraftVersion}
+                                onClick={() => setActiveBrushKey(preset.key)}
+                                className={`flex items-center gap-2 px-2.5 py-2 rounded-[8px] border text-left transition-all cursor-pointer ${
+                                  active
+                                    ? "border-[#076EB8] bg-[#EAF6FF] text-[#076EB8] font-medium"
+                                    : "border-[#e2e8f0] bg-white text-[#334155] hover:border-[#94a3b8]"
+                                } ${!isDraftVersion ? "opacity-60 cursor-not-allowed" : ""}`}
                               >
-                                <span className="font-normal text-[#076EB8] text-[14px] truncate">
-                                  {zone.name || `Khu vực ${idx + 1}`}
-                                </span>
-                                <span className="text-[11px] text-gray-500">
-                                  {zone.nodes.length} ô
-                                </span>
-                              </div>
-                            ),
-                            style: {
-                              marginBottom: 12,
-                              border: isEditingThis
-                                ? "1.5px solid #076EB8"
-                                : "0.5px solid #076EB8",
-                              borderRadius: "8px",
-                              overflow: "hidden",
-                              background: "#fff",
-                              boxShadow: "0px 4px 4px 0px rgba(0, 0, 0, 0.05)",
-                            },
-                            children: (
-                              <div>
-                                <div className="h-[0.5px] bg-[#076EB8] mx-4" />
-                                <div
-                                  className={`flex flex-col gap-3 pt-3 pb-2.5 px-3 ${
-                                    isEditingThis ? "bg-[#F8FCFF]" : ""
-                                  }`}
-                                >
-                                  <FormRow label="Loại ô (Mẫu vẽ)" required>
-                                    <div className="flex flex-col gap-1.5">
-                                      <Select
-                                        disabled={!isDraftVersion}
-                                        className="w-full"
-                                        value={matchedPreset?.key}
-                                        onChange={(presetKey) => {
-                                          const preset = ZONE_TYPE_PRESETS.find(
-                                            (p) => p.key === presetKey,
-                                          );
-                                          if (!preset) return;
-                                          const shortLabel = preset.label.split("(")[0].trim();
-                                          const isDefaultName =
-                                            !zone.name ||
-                                            zone.name.startsWith("Khu vực ") ||
-                                            ZONE_TYPE_PRESETS.some((p) =>
-                                              p.label.startsWith(zone.name),
-                                            );
-                                          handleUpdateZoneMeta(zone.id, {
-                                            pointType: preset.pointType,
-                                            areaType: preset.areaType,
-                                            locationType: preset.locationType,
-                                            bindingType: preset.bindingType,
-                                            stationType: preset.stationType,
-                                            ...(isDefaultName ? { name: shortLabel } : {}),
-                                            code: preset.key,
-                                          });
-                                        }}
-                                        options={ZONE_TYPE_PRESETS.map((p) => ({
-                                          value: p.key,
-                                          label: p.label,
-                                        }))}
-                                      />
-                                      <div className="flex flex-wrap gap-1">
-                                        <Tag color="blue" style={{ fontSize: 10, margin: 0 }}>
-                                          Node ({zone.pointType})
-                                        </Tag>
-                                        {zone.stationType && (
-                                          <Tag color="purple" style={{ fontSize: 10, margin: 0 }}>
-                                            + Trạm ({zone.stationType})
-                                          </Tag>
-                                        )}
-                                        {zone.locationType && (
-                                          <Tag color="green" style={{ fontSize: 10, margin: 0 }}>
-                                            + Vị trí WMS ({zone.locationType})
-                                          </Tag>
-                                        )}
-                                      </div>
-                                    </div>
-                                  </FormRow>
-
-                                  <FormRow label="Tên nhóm">
-                                    <CustomInput
-                                      disabled={!isDraftVersion}
-                                      className="!h-[35px] !text-[#484848] !rounded-[8px]"
-                                      placeholder="Tự điền theo loại ô"
-                                      value={zone.name}
-                                      onChange={(e) =>
-                                        handleUpdateZoneMeta(zone.id, { name: e.target.value })
-                                      }
-                                    />
-                                  </FormRow>
-
-                                  <FormRow label="Tiền tố mã">
-                                    <CustomInput
-                                      disabled={!isDraftVersion}
-                                      className="!h-[35px] !text-[#484848] !rounded-[8px]"
-                                      placeholder="VD: STORAGE, INBOUND, LIFTER"
-                                      value={zone.code}
-                                      onChange={(e) =>
-                                        handleUpdateZoneMeta(zone.id, { code: e.target.value })
-                                      }
-                                    />
-                                  </FormRow>
-
-                                  <FormRow label="Vị trí" required>
-                                    <div className="flex flex-col gap-1">
-                                      <span className="text-[12px] text-[#484848]">
-                                        Đã chọn:{" "}
-                                        {isEditingThis ? selectedCells.size : zone.nodes.length} vị
-                                        trí
-                                      </span>
-                                      <SelectedCellsTags
-                                        cells={
-                                          isEditingThis ? Array.from(selectedCells) : zone.nodes
-                                        }
-                                        floorNo={currentSubMap?.floor_no || 1}
-                                        canRemove={isEditingThis && isDraftVersion}
-                                        onRemove={(cell) => {
-                                          const n = new Set(selectedCells);
-                                          n.delete(cell);
-                                          setSelectedCells(n);
-                                        }}
-                                      />
-                                    </div>
-                                  </FormRow>
-
-                                  {isDraftVersion && (
-                                    <ActionIcons
-                                      onEdit={() => handleEditZone(zone)}
-                                      onDelete={() => handleRemoveZone(zone)}
-                                    />
-                                  )}
+                                <img
+                                  src={`/svgMap/${preset.icon}`}
+                                  alt={shortName}
+                                  className="w-5 h-5 shrink-0"
+                                />
+                                <div className="min-w-0 flex flex-col">
+                                  <span className="text-[12px] leading-tight truncate">
+                                    {shortName}
+                                  </span>
+                                  <span className="text-[10px] text-gray-500 leading-tight truncate">
+                                    {preset.pointType}
+                                    {preset.locationType ? ` · ${preset.locationType}` : ""}
+                                  </span>
                                 </div>
-                              </div>
-                            ),
-                          };
-                        })}
-                      />
+                              </button>
+                            );
+                          })}
+                          <button
+                            type="button"
+                            disabled={!isDraftVersion}
+                            onClick={() => setActiveBrushKey("ERASE")}
+                            className={`flex items-center gap-2 px-2.5 py-2 rounded-[8px] border text-left transition-all cursor-pointer ${
+                              activeBrushKey === "ERASE"
+                                ? "border-red-500 bg-red-50 text-red-600 font-medium"
+                                : "border-[#e2e8f0] bg-white text-[#334155] hover:border-red-300"
+                            } ${!isDraftVersion ? "opacity-60 cursor-not-allowed" : ""}`}
+                          >
+                            <DeleteOutlined className="text-[16px] shrink-0" />
+                            <div className="min-w-0 flex flex-col">
+                              <span className="text-[12px] leading-tight">Tẩy ô</span>
+                              <span className="text-[10px] text-gray-500 leading-tight">
+                                Xóa node đã chọn
+                              </span>
+                            </div>
+                          </button>
+                        </div>
+                      </div>
 
                       {isDraftVersion && currentSubMap && (
-                        <div className="flex items-center justify-between gap-2">
-                          <Button
-                            type="dashed"
-                            icon={<PlusOutlined />}
-                            onClick={handleAddZone}
-                            className="!h-[34px] !text-[13px] !border-[#076EB8] !text-[#076EB8] rounded-lg font-medium"
-                          >
-                            + Thêm nhóm vẽ ô
-                          </Button>
-                          <Button size="small" onClick={handleAutoConnectEdges}>
-                            Tự nối đường đi (Edge)
-                          </Button>
+                        <div className="flex flex-col gap-2 pt-1 border-t border-[#e5e7eb]">
+                          <div className="flex items-center justify-between text-[12px] text-gray-600">
+                            <span>Đang chọn trên lưới: <strong>{selectedCells.size}</strong> ô</span>
+                            {selectedCells.size > 0 && (
+                              <Button
+                                size="small"
+                                type="link"
+                                onClick={() => setSelectedCells(new Set())}
+                                className="!p-0"
+                              >
+                                Bỏ chọn
+                              </Button>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <Button
+                              type="primary"
+                              danger={activeBrushKey === "ERASE"}
+                              disabled={selectedCells.size === 0}
+                              onClick={handleApplyBrush}
+                              className="flex-1"
+                              style={activeBrushKey === "ERASE" ? undefined : { background: "#076EB8" }}
+                            >
+                              {activeBrushKey === "ERASE"
+                                ? `Xóa ${selectedCells.size} ô đã chọn`
+                                : `Tô ${selectedCells.size} ô đã chọn`}
+                            </Button>
+                            <Button size="middle" onClick={handleAutoConnectEdges}>
+                              Tự nối Edge
+                            </Button>
+                          </div>
                         </div>
                       )}
+
+                      <div className="pt-2 border-t border-[#e5e7eb] space-y-1.5">
+                        <span className="text-[11px] font-medium text-gray-500">
+                          Thống kê tầng {currentSubMap?.code || ""}: {currentFloorSummary.stations} trạm · {currentFloorSummary.bindings} vị trí WMS
+                        </span>
+                        <div className="flex flex-wrap gap-1">
+                          {Object.entries(currentFloorSummary.byPointType).map(([pt, cnt]) => (
+                            <Tag key={pt} style={{ fontSize: 10, margin: 0 }}>
+                              {pt}: {cnt}
+                            </Tag>
+                          ))}
+                        </div>
+                      </div>
                     </div>
                   )}
 
@@ -1924,16 +1983,36 @@ function ProfileInner({ id }: { id: string }) {
                                 {tz.is_locked ? " · Đang khóa" : ""}
                               </span>
                             </div>
-                            {isDraftVersion && (
-                              <Button
-                                size="small"
-                                danger
-                                type="text"
-                                icon={<DeleteOutlined />}
-                                loading={actionLoading === `del-tz-${tz.id}`}
-                                onClick={() => handleDeleteTrafficZone(tz.id, tz.code)}
-                              />
-                            )}
+                            <div className="flex items-center gap-1.5">
+                              {wcsVersions.find((v) => v.id === currentVersionId)?.status !== "RETIRED" && (
+                                <Tooltip
+                                  title={
+                                    tz.is_locked
+                                      ? "Mở khóa vùng (runtime)"
+                                      : "Khóa khẩn cấp vùng (runtime)"
+                                  }
+                                >
+                                  <Switch
+                                    size="small"
+                                    checked={tz.is_locked}
+                                    loading={actionLoading === `lock-tz-${tz.id}`}
+                                    onChange={(checked) =>
+                                      handleToggleTrafficZoneLock(tz.id, checked)
+                                    }
+                                  />
+                                </Tooltip>
+                              )}
+                              {isDraftVersion && (
+                                <Button
+                                  size="small"
+                                  danger
+                                  type="text"
+                                  icon={<DeleteOutlined />}
+                                  loading={actionLoading === `del-tz-${tz.id}`}
+                                  onClick={() => handleDeleteTrafficZone(tz.id, tz.code)}
+                                />
+                              )}
+                            </div>
                           </div>
                         ))}
 
@@ -1962,7 +2041,18 @@ function ProfileInner({ id }: { id: string }) {
                             <Select
                               className="w-full"
                               value={tzForm.zone_type}
-                              onChange={(v) => setTzForm((p) => ({ ...p, zone_type: v }))}
+                              onChange={(v) =>
+                                setTzForm((p) => ({
+                                  ...p,
+                                  zone_type: v,
+                                  max_devices:
+                                    v === "NO_ENTRY"
+                                      ? 0
+                                      : v === "EXCLUSIVE"
+                                        ? 1
+                                        : Math.max(1, p.max_devices || 1),
+                                }))
+                              }
                               options={TRAFFIC_ZONE_TYPE_OPTIONS}
                             />
                           </FormRow>
@@ -1970,7 +2060,11 @@ function ProfileInner({ id }: { id: string }) {
                             <div className="flex items-center justify-between gap-2">
                               <Input
                                 type="number"
-                                min={1}
+                                min={tzForm.zone_type === "NO_ENTRY" ? 0 : 1}
+                                disabled={
+                                  tzForm.zone_type === "NO_ENTRY" ||
+                                  tzForm.zone_type === "EXCLUSIVE"
+                                }
                                 style={{ width: 90 }}
                                 value={tzForm.max_devices}
                                 onChange={(e) =>
@@ -2088,30 +2182,78 @@ function ProfileInner({ id }: { id: string }) {
                         />
                       </FormRow>
 
+                      <FormRow label="Khu vận hành">
+                        <div className="flex flex-col gap-1.5 w-full">
+                          <div className="flex items-center gap-1.5 w-full">
+                            <Select
+                              disabled={!isDraftVersion || selectedCells.size === 0}
+                              className="flex-1 min-w-0"
+                              placeholder="Chọn khu (TOWER-M1, FLOOR-AMR...)"
+                              value={cellAreaId || undefined}
+                              onChange={(v) => setCellAreaId(v || "")}
+                              options={wcsAreas.map((a) => ({
+                                value: a.id,
+                                label: `${a.code} · ${a.name} (${a.area_type})`,
+                              }))}
+                            />
+                            <Tooltip title="Thêm / Quản lý Khu vận hành">
+                              <Button
+                                icon={<PlusOutlined />}
+                                onClick={() => setAreasModalOpen(true)}
+                              />
+                            </Tooltip>
+                          </div>
+                          {isDraftVersion && selectedCells.size > 0 && cellAreaId && (
+                            <Button
+                              size="small"
+                              onClick={handleReassignAreaOnly}
+                              className="!text-[11px] self-start"
+                            >
+                              Chỉ đổi Khu vận hành cho {selectedCells.size} ô (giữ nguyên loại ô)
+                            </Button>
+                          )}
+                        </div>
+                      </FormRow>
+
                       <FormRow label="Hướng đi tiếp">
-                        <Select
-                          disabled={!isDraftVersion || selectedCells.size === 0}
-                          mode="multiple"
-                          className="w-full"
-                          placeholder="Không có hướng đi tiếp"
-                          value={Object.entries(posDirections)
-                            .filter(([, v]) => v)
-                            .map(([k]) => k)}
-                          options={[
-                            { value: "up", label: "Trên ↑" },
-                            { value: "right", label: "Phải →" },
-                            { value: "down", label: "Dưới ↓" },
-                            { value: "left", label: "Trái ←" },
-                          ]}
-                          onChange={(values: string[]) =>
-                            setPosDirections({
-                              up: values.includes("up"),
-                              right: values.includes("right"),
-                              down: values.includes("down"),
-                              left: values.includes("left"),
-                            })
-                          }
-                        />
+                        <div className="flex flex-col gap-1.5">
+                          <Select
+                            disabled={
+                              !isDraftVersion ||
+                              selectedCells.size === 0 ||
+                              (selectedCells.size > 1 && !applyDirsToMulti)
+                            }
+                            mode="multiple"
+                            className="w-full"
+                            placeholder="Không có hướng đi tiếp"
+                            value={Object.entries(posDirections)
+                              .filter(([, v]) => v)
+                              .map(([k]) => k)}
+                            options={[
+                              { value: "up", label: "Trên ↑" },
+                              { value: "right", label: "Phải →" },
+                              { value: "down", label: "Dưới ↓" },
+                              { value: "left", label: "Trái ←" },
+                            ]}
+                            onChange={(values: string[]) =>
+                              setPosDirections({
+                                up: values.includes("up"),
+                                right: values.includes("right"),
+                                down: values.includes("down"),
+                                left: values.includes("left"),
+                              })
+                            }
+                          />
+                          {selectedCells.size > 1 && isDraftVersion && (
+                            <Checkbox
+                              checked={applyDirsToMulti}
+                              onChange={(e) => setApplyDirsToMulti(e.target.checked)}
+                              className="!text-[11px] text-gray-500"
+                            >
+                              Áp dụng hướng đi này cho cả {selectedCells.size} ô đang chọn
+                            </Checkbox>
+                          )}
+                        </div>
                       </FormRow>
 
                       <div className="flex items-center justify-between pt-1">
@@ -2266,7 +2408,49 @@ function ProfileInner({ id }: { id: string }) {
                                 />
                               </FormRow>
                             )}
-                            <FormRow label="Device Addr">
+                            <FormRow label="Bên / Mức">
+                              <div className="flex gap-2">
+                                <Select
+                                  allowClear
+                                  disabled={!isDraftVersion}
+                                  placeholder="Bên (A/B)"
+                                  value={bindingSide || undefined}
+                                  onChange={(v) => setBindingSide(v || "")}
+                                  style={{ width: 105 }}
+                                  options={[
+                                    { value: "A", label: "Bên A (Trái)" },
+                                    { value: "B", label: "Bên B (Phải)" },
+                                  ]}
+                                />
+                                <Input
+                                  type="number"
+                                  min={1}
+                                  disabled={!isDraftVersion}
+                                  placeholder="Mức"
+                                  value={bindingLevel ?? currentSubMap?.floor_no ?? 1}
+                                  onChange={(e) =>
+                                    setBindingLevel(Math.max(1, Number(e.target.value) || 1))
+                                  }
+                                  style={{ width: 76 }}
+                                />
+                              </div>
+                            </FormRow>
+                            {bindingLocType === "HANDOFF" && (
+                              <FormRow label="Hướng cổng">
+                                <Select
+                                  disabled={!isDraftVersion}
+                                  className="w-full"
+                                  value={bindingHandoffDir}
+                                  onChange={setBindingHandoffDir}
+                                  options={[
+                                    { value: "INOUT", label: "INOUT (Nhập & Xuất)" },
+                                    { value: "INBOUND", label: "INBOUND (Chỉ Nhập)" },
+                                    { value: "OUTBOUND", label: "OUTBOUND (Chỉ Xuất)" },
+                                  ]}
+                                />
+                              </FormRow>
+                            )}
+                            <FormRow label="Device Addr (JSON)">
                               <Input.TextArea
                                 rows={2}
                                 disabled={!isDraftVersion}
@@ -2546,6 +2730,14 @@ function ProfileInner({ id }: { id: string }) {
             </div>
           )}
         </BaseModal>
+
+        <OperationalAreasModal
+          open={areasModalOpen}
+          siteId={id}
+          areas={wcsAreas}
+          onClose={() => setAreasModalOpen(false)}
+          onChanged={() => refreshGlobal()}
+        />
 
         <ModalConfirmDelete
           open={confirmModal.open}

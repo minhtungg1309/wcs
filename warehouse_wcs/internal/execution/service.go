@@ -515,7 +515,8 @@ func (s *Service) runExecution(job domain.ExecutionJob, moves []domain.Execution
 				rt.CurrentStationID = nil
 			}
 			if device.DeviceClass == domain.DeviceClassLifter {
-				if sm, ok := cm.SubMapFloor[prog.CurrentLevel]; ok {
+				areaID := device.AreaID
+				if sm, ok := cm.ResolveSubMapForFloor(prog.CurrentLevel, &areaID); ok {
 					smID := sm.ID
 					rt.CurrentSubMapID = &smID
 				}

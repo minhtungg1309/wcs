@@ -91,6 +91,20 @@ func (m *memMapRepo) ListOperationalAreas(_ context.Context, siteID uuid.UUID) (
 	}
 	return out, nil
 }
+func (m *memMapRepo) CountOperationalAreaReferences(_ context.Context, areaID uuid.UUID) (int64, error) {
+	var total int64
+	for _, st := range m.stations {
+		if st.AreaID == areaID {
+			total++
+		}
+	}
+	for _, b := range m.bindings {
+		if b.AreaID == areaID {
+			total++
+		}
+	}
+	return total, nil
+}
 func (m *memMapRepo) DeleteOperationalArea(_ context.Context, _, areaID uuid.UUID) error {
 	delete(m.areas, areaID)
 	return nil
@@ -273,6 +287,13 @@ func (m *memMapRepo) UpsertTopologyLink(_ context.Context, l domain.TopologyLink
 	m.links[l.ID] = l
 	return l, nil
 }
+func (m *memMapRepo) GetTopologyLinkByID(_ context.Context, id uuid.UUID) (domain.TopologyLink, error) {
+	l, ok := m.links[id]
+	if !ok {
+		return domain.TopologyLink{}, domain.ErrNotFound
+	}
+	return l, nil
+}
 func (m *memMapRepo) ListTopologyLinksByVersion(_ context.Context, mvID uuid.UUID) ([]domain.TopologyLink, error) {
 	var out []domain.TopologyLink
 	for _, l := range m.links {
@@ -303,6 +324,15 @@ func (m *memMapRepo) GetTrafficZoneByID(_ context.Context, id uuid.UUID) (domain
 	if !ok {
 		return domain.TrafficZone{}, domain.ErrNotFound
 	}
+	return tz, nil
+}
+func (m *memMapRepo) SetTrafficZoneLock(_ context.Context, id uuid.UUID, locked bool) (domain.TrafficZone, error) {
+	tz, ok := m.zones[id]
+	if !ok {
+		return domain.TrafficZone{}, domain.ErrNotFound
+	}
+	tz.IsLocked = locked
+	m.zones[id] = tz
 	return tz, nil
 }
 func (m *memMapRepo) ListTrafficZonesByVersion(_ context.Context, mvID uuid.UUID) ([]domain.TrafficZone, error) {
@@ -587,5 +617,79 @@ func TestTrafficZones_CloneDraft_And_GraphValidation(t *testing.T) {
 	if len(snap.SubMaps) != 1 || len(snap.Nodes) != 2 || len(snap.Edges) != 2 || len(snap.TrafficZones) != 1 || len(snap.Bindings) != 1 || len(snap.AccessPoints) != 1 {
 		t.Fatalf("cloned snapshot incomplete: submaps=%d nodes=%d edges=%d zones=%d bindings=%d aps=%d",
 			len(snap.SubMaps), len(snap.Nodes), len(snap.Edges), len(snap.TrafficZones), len(snap.Bindings), len(snap.AccessPoints))
+	}
+
+	// Runtime lock/unlock on PUBLISHED traffic zone must succeed
+	lockedTZ, err := svc.SetTrafficZoneLock(ctx, tz.ID, true)
+	if err != nil || !lockedTZ.IsLocked {
+		t.Fatalf("expected runtime lock on PUBLISHED traffic zone to succeed, err=%v", err)
+	}
+}
+
+func TestMapGuards_MultiArea_AreaDelete_TrafficZoneRules_And_DoubleDeepValidation(t *testing.T) {
+	ctx := context.Background()
+	repo := newMemMapRepo()
+	svc := NewService(repo, fakeTxManager{})
+
+	site, _ := repo.UpsertSite(ctx, domain.Site{ID: uuid.New(), SiteCode: "S-GUARD", Name: "Guard Site"})
+	towerArea, _ := svc.UpsertOperationalArea(ctx, site.ID, UpsertAreaInput{
+		Code: "TOWER-M1", Name: "Tower M1", AreaType: domain.AreaTypeDirectStorage,
+	})
+	mv, _ := svc.CreateDraftMapVersion(ctx, site.ID)
+
+	// Unified multi-area floor (AreaID == nil)
+	sm, err := svc.UpsertSubMap(ctx, mv.ID, UpsertSubMapInput{AreaID: nil, Code: "L01", FloorNo: 1})
+	if err != nil {
+		t.Fatalf("upsert unified submap failed: %v", err)
+	}
+
+	// Missing area_id on multi-area sub_map must be rejected (no silent siteAreas[0] fallback)
+	err = svc.SaveSubMapLayout(ctx, sm.ID, SaveSubMapLayoutInput{
+		Nodes: []LayoutNodeInput{{Code: "N-NOAREA", X: 0, Y: 0, PointType: "STORAGE"}},
+		Bindings: []LayoutBindingInput{{
+			LocationCode: "LOC-NOAREA", LocationType: domain.LocationTypeStorage, BindingType: domain.BindingGraphNode,
+			PhysicalSlotRef: "REF-NOAREA", AccessNodeCode: "N-NOAREA",
+		}},
+	})
+	if err == nil {
+		t.Fatalf("expected error when area_id is missing on multi-area sub_map")
+	}
+
+	// Valid double-deep lane missing depth=1 should fail ValidateMapVersion
+	lane := "M1-A-L01"
+	areaID := towerArea.ID
+	err = svc.SaveSubMapLayout(ctx, sm.ID, SaveSubMapLayoutInput{
+		Nodes: []LayoutNodeInput{{Code: "M1-A-L01-D2", X: 0, Y: 0, PointType: "STORAGE"}},
+		Bindings: []LayoutBindingInput{{
+			LocationCode: "M1-A-L01-D2", AreaID: &areaID, LocationType: domain.LocationTypeStorage,
+			BindingType: domain.BindingLaneSlot, PhysicalSlotRef: "M1:A:L01:D2", AccessNodeCode: "M1-A-L01-D2",
+			LaneCode: &lane, DepthIndex: 2, DeviceAddress: json.RawMessage(`{"tower":"M1","side":"A","level":1,"depth":2}`),
+		}},
+	})
+	if err != nil {
+		t.Fatalf("save layout failed: %v", err)
+	}
+	rep, err := svc.ValidateMapVersion(ctx, mv.ID)
+	if err != nil {
+		t.Fatalf("validate failed: %v", err)
+	}
+	if rep.Ready {
+		t.Fatalf("expected validation failure for depth=2 without depth=1")
+	}
+
+	// Deleting OperationalArea while referenced by binding must be blocked
+	if err := svc.DeleteOperationalArea(ctx, site.ID, towerArea.ID); err == nil {
+		t.Fatalf("expected DeleteOperationalArea to fail while referenced")
+	}
+
+	// NO_ENTRY traffic zone must force max_devices = 0
+	noEntry, err := svc.UpsertTrafficZone(ctx, mv.ID, UpsertTrafficZoneInput{
+		SubMapID: &sm.ID, Code: "NO-GO", ZoneType: domain.TrafficZoneNoEntry, MaxDevices: 5, NodeCodes: []string{"M1-A-L01-D2"},
+	})
+	if err != nil {
+		t.Fatalf("upsert NO_ENTRY traffic zone failed: %v", err)
+	}
+	if noEntry.MaxDevices != 0 {
+		t.Fatalf("expected NO_ENTRY max_devices=0, got %d", noEntry.MaxDevices)
 	}
 }

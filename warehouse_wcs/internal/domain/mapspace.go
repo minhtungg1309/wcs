@@ -74,6 +74,33 @@ const (
 	BindingLaneSlot      BindingType = "LANE_SLOT"
 )
 
+type TrafficZoneType string
+
+const (
+	TrafficZoneCapacityLimit   TrafficZoneType = "CAPACITY_LIMIT"
+	TrafficZoneSafetyInterlock TrafficZoneType = "SAFETY_INTERLOCK"
+	TrafficZoneExclusive       TrafficZoneType = "EXCLUSIVE"
+	TrafficZoneNoEntry         TrafficZoneType = "NO_ENTRY"
+)
+
+func (t TrafficZoneType) IsValid() bool {
+	switch t {
+	case TrafficZoneCapacityLimit, TrafficZoneSafetyInterlock, TrafficZoneExclusive, TrafficZoneNoEntry:
+		return true
+	default:
+		return false
+	}
+}
+
+func (t AreaType) IsValid() bool {
+	switch t {
+	case AreaTypeDirectStorage, AreaTypeShuttleGrid, AreaTypeFreeSpace, AreaTypeConveyorNetwork, AreaTypeHybrid:
+		return true
+	default:
+		return false
+	}
+}
+
 type Site struct {
 	ID             uuid.UUID
 	ExternalSiteID *string
@@ -187,7 +214,7 @@ type TrafficZone struct {
 	MapVersionID uuid.UUID
 	SubMapID     *uuid.UUID
 	Code         string
-	ZoneType     string
+	ZoneType     TrafficZoneType
 	MaxDevices   int
 	NodeCodes    []string
 	Geometry     json.RawMessage `swaggertype:"object"`

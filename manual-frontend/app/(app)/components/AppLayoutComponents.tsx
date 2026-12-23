@@ -6,8 +6,6 @@ import { Layout } from 'antd';
 import SideBar from './SideBar';
 import HeaderComponent from '@/components/ui/HeaderComponent';
 import { OverlayScrollbarsComponent } from "overlayscrollbars-react";
-import { RealtimeProvider } from '../realtime/RealtimeProvider';
-import PasswordChangeGate from './PasswordChangeGate';
 
 const { Header, Sider, Content, Footer } = Layout;
 
@@ -58,10 +56,6 @@ export default function AppLayoutComponents({ children, menuData = [], username 
         // return () => clearTimeout(timer);
     }, [collapsed]);
 
-    if (mustChangePassword) {
-        return <PasswordChangeGate>{children}</PasswordChangeGate>;
-    }
-
     if (!mounted) {
         return (
             <div style={{ height: '100vh', width: '100vw', background: '#f8f9fa', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
@@ -76,8 +70,7 @@ export default function AppLayoutComponents({ children, menuData = [], username 
     }
 
     return (
-        <RealtimeProvider>
-            <Layout style={{ height: '100vh', width: '100vw', overflow: 'hidden' }}>
+        <Layout style={{ height: '100vh', width: '100vw', overflow: 'hidden' }}>
 
                 {/* Header */}
                 <HeaderComponent
@@ -159,7 +152,6 @@ export default function AppLayoutComponents({ children, menuData = [], username 
                         </Footer>
                     </Layout>
                 </Layout>
-            </Layout >
-        </RealtimeProvider>
+            </Layout>
     );
 }

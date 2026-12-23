@@ -38,15 +38,20 @@ export interface WcsCellBindingMeta {
   depth_index: number;
   max_weight_kg?: number | null;
   device_address?: Record<string, any> | null;
+  extra_access_points?: Array<{
+    access_node_code?: string;
+    station_code?: string;
+    operation?: string;
+    approach_dir?: number;
+    priority?: number;
+    is_enabled?: boolean;
+  }>;
 }
 
 export interface WcsCellMeta {
   point_type: string;
   heading_deg: number;
   is_enabled: boolean;
-  zone_id?: string;
-  zone_code?: string;
-  zone_name?: string;
   station?: WcsCellStationMeta | null;
   binding?: WcsCellBindingMeta | null;
 }
@@ -59,6 +64,7 @@ export interface WcsFloorZone {
   id: string;
   name: string;
   code: string;
+  areaId?: string;
   pointType: string;
   areaType: string;
   locationType?: WcsLocationType;
@@ -230,18 +236,52 @@ export function buildSubMapCanvasNodes(
   const bindingById = new Map<string, WcsLocationBinding>();
   for (const b of snapshot.bindings) bindingById.set(b.id, b);
 
-  const bindingByNodeId = new Map<string, { binding: WcsLocationBinding; stationCode?: string }>();
+  const apsByBindingId = new Map<string, typeof snapshot.access_points>();
   for (const ap of snapshot.access_points) {
     if (ap.sub_map_id !== subMap.id) continue;
-    const binding = bindingById.get(ap.binding_id);
-    if (!binding) continue;
-    const stCode = ap.station_id ? stationById.get(ap.station_id)?.code : undefined;
-    if (ap.access_node_id) {
-      bindingByNodeId.set(ap.access_node_id, { binding, stationCode: stCode });
-    } else if (ap.station_id) {
-      const st = stationById.get(ap.station_id);
-      if (st?.node_id) bindingByNodeId.set(st.node_id, { binding, stationCode: st.code });
+    const list = apsByBindingId.get(ap.binding_id) || [];
+    list.push(ap);
+    apsByBindingId.set(ap.binding_id, list);
+  }
+
+  const bindingByNodeId = new Map<
+    string,
+    {
+      binding: WcsLocationBinding;
+      stationCode?: string;
+      extraAccessPoints?: WcsCellBindingMeta['extra_access_points'];
     }
+  >();
+  for (const [bindingId, aps] of apsByBindingId.entries()) {
+    const binding = bindingById.get(bindingId);
+    if (!binding || aps.length === 0) continue;
+    const sorted = [...aps].sort((a, b) => (a.priority || 1) - (b.priority || 1));
+    const primary = sorted[0];
+    const primaryStCode = primary.station_id ? stationById.get(primary.station_id)?.code : undefined;
+    const primaryNodeId =
+      primary.access_node_id ||
+      (primary.station_id ? stationById.get(primary.station_id)?.node_id : undefined);
+    if (!primaryNodeId) continue;
+
+    const extraAccessPoints =
+      sorted.length > 1
+        ? sorted.slice(1).map((ap) => ({
+            access_node_code: ap.access_node_id
+              ? nodeCoordById.get(ap.access_node_id)?.node.code
+              : undefined,
+            station_code: ap.station_id ? stationById.get(ap.station_id)?.code : undefined,
+            operation: ap.operation,
+            approach_dir: ap.approach_dir,
+            priority: ap.priority,
+            is_enabled: ap.is_enabled,
+          }))
+        : undefined;
+
+    bindingByNodeId.set(primaryNodeId, {
+      binding,
+      stationCode: primaryStCode,
+      extraAccessPoints,
+    });
   }
 
   const result: Record<string, WcsPositionConfig> = {};
@@ -274,7 +314,6 @@ export function buildSubMapCanvasNodes(
       isNew: false,
       cellKeys: [coord],
       nodeId: n.id,
-      zoneId: typeof attrs.zone_id === 'string' ? attrs.zone_id : undefined,
       x: n.x,
       y: n.y,
       z: n.z,
@@ -282,9 +321,6 @@ export function buildSubMapCanvasNodes(
         point_type: n.point_type,
         heading_deg: n.heading_deg,
         is_enabled: n.is_enabled,
-        zone_id: typeof attrs.zone_id === 'string' ? attrs.zone_id : undefined,
-        zone_code: typeof attrs.zone_code === 'string' ? attrs.zone_code : undefined,
-        zone_name: typeof attrs.zone_name === 'string' ? attrs.zone_name : undefined,
         station: st
           ? {
               code: st.code,
@@ -306,6 +342,9 @@ export function buildSubMapCanvasNodes(
               depth_index: bInfo.binding.depth_index,
               max_weight_kg: bInfo.binding.max_weight_kg,
               device_address: bInfo.binding.device_address,
+              ...(bInfo.extraAccessPoints?.length
+                ? { extra_access_points: bInfo.extraAccessPoints }
+                : {}),
             }
           : null,
       },
@@ -350,9 +389,6 @@ export function serializeSubMapLayout(
     entries.push({ r, c, code, cfg });
 
     const nodeAttrs: Record<string, any> = {};
-    if (cfg.wcs?.zone_id) nodeAttrs.zone_id = cfg.wcs.zone_id;
-    if (cfg.wcs?.zone_code) nodeAttrs.zone_code = cfg.wcs.zone_code;
-    if (cfg.wcs?.zone_name) nodeAttrs.zone_name = cfg.wcs.zone_name;
     if (cfg.areaType) nodeAttrs.area_type = cfg.areaType;
 
     nodes.push({
@@ -463,6 +499,9 @@ export function serializeSubMapLayout(
         : cfg.wcs?.station?.code && stationCodeSet.has(cfg.wcs.station.code)
           ? cfg.wcs.station.code
           : undefined;
+    const extraAps = (b.extra_access_points || []).filter(
+      (ap) => (ap.access_node_code && currentCodeSet.has(ap.access_node_code)) || (ap.station_code && stationCodeSet.has(ap.station_code)),
+    );
     bindings.push({
       location_code: b.location_code.trim(),
       ...(b.area_id ? { area_id: b.area_id } : {}),
@@ -471,6 +510,19 @@ export function serializeSubMapLayout(
       physical_slot_ref: (b.physical_slot_ref || b.location_code).trim(),
       access_node_code: code,
       ...(stationCode ? { station_code: stationCode } : {}),
+      ...(extraAps.length > 0
+        ? {
+            access_points: [
+              {
+                access_node_code: code,
+                ...(stationCode ? { station_code: stationCode } : {}),
+                operation: 'BOTH',
+                priority: 1,
+              },
+              ...extraAps,
+            ],
+          }
+        : {}),
       ...(b.lane_code ? { lane_code: b.lane_code } : {}),
       depth_index: b.depth_index > 0 ? b.depth_index : 1,
       ...(b.max_weight_kg != null ? { max_weight_kg: b.max_weight_kg } : {}),
@@ -502,15 +554,17 @@ export function buildZonesFromCanvasNodes(
     const coord = fullKey.slice(prefix.length);
     const pointType = (cfg.wcs?.point_type || cfg.pointType || 'ROUTE').toUpperCase();
     const areaType = cfg.areaType || pointTypeToAreaType(pointType);
-    const groupKey = cfg.wcs?.zone_id || `auto_${pointType}_${areaType}`;
+    const areaId = cfg.wcs?.binding?.area_id || cfg.wcs?.station?.area_id || cfg.regionId || '';
+    const groupKey = `brush_${pointType}_${areaType}_${areaId || 'none'}`;
 
     let zone = map.get(groupKey);
     if (!zone) {
       const def = DEFAULT_ZONE_LABEL[pointType] || { name: pointType, code: pointType };
       zone = {
         id: groupKey,
-        name: cfg.wcs?.zone_name || def.name,
-        code: cfg.wcs?.zone_code || def.code,
+        name: def.name,
+        code: def.code,
+        areaId: areaId || undefined,
         pointType,
         areaType,
         locationType: cfg.wcs?.binding?.location_type,

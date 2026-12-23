@@ -21,6 +21,7 @@ type MapRepository interface {
 	UpsertOperationalArea(ctx context.Context, area domain.OperationalArea) (domain.OperationalArea, error)
 	GetOperationalAreaByID(ctx context.Context, id uuid.UUID) (domain.OperationalArea, error)
 	ListOperationalAreas(ctx context.Context, siteID uuid.UUID) ([]domain.OperationalArea, error)
+	CountOperationalAreaReferences(ctx context.Context, areaID uuid.UUID) (int64, error)
 	DeleteOperationalArea(ctx context.Context, siteID, areaID uuid.UUID) error
 
 	// Map Versions
@@ -53,10 +54,12 @@ type MapRepository interface {
 	DeleteStationByID(ctx context.Context, id uuid.UUID) error
 	DeleteStationsBySubMap(ctx context.Context, subMapID uuid.UUID) error
 	UpsertTopologyLink(ctx context.Context, link domain.TopologyLink) (domain.TopologyLink, error)
+	GetTopologyLinkByID(ctx context.Context, id uuid.UUID) (domain.TopologyLink, error)
 	ListTopologyLinksByVersion(ctx context.Context, mapVersionID uuid.UUID) ([]domain.TopologyLink, error)
 	DeleteTopologyLink(ctx context.Context, id uuid.UUID) error
 	UpsertTrafficZone(ctx context.Context, tz domain.TrafficZone) (domain.TrafficZone, error)
 	GetTrafficZoneByID(ctx context.Context, id uuid.UUID) (domain.TrafficZone, error)
+	SetTrafficZoneLock(ctx context.Context, id uuid.UUID, locked bool) (domain.TrafficZone, error)
 	ListTrafficZonesByVersion(ctx context.Context, mapVersionID uuid.UUID) ([]domain.TrafficZone, error)
 	DeleteTrafficZone(ctx context.Context, id uuid.UUID) error
 

@@ -19,12 +19,13 @@ type CachedMap struct {
 	OutEdges         map[uuid.UUID][]domain.Edge
 	UndirectedEdges  map[uuid.UUID][]uuid.UUID
 	SubMapByID       map[uuid.UUID]domain.SubMap
-	SubMapFloor      map[int]domain.SubMap
+	SubMapsByFloor   map[int][]domain.SubMap
 	StationByID      map[uuid.UUID]domain.Station
 	StationByNodeID  map[uuid.UUID]domain.Station
 	StationLinks     map[uuid.UUID][]uuid.UUID
 	BindingByID      map[uuid.UUID]domain.LocationBinding
 	APByBinding      map[uuid.UUID]domain.BindingAccessPoint
+	TrafficZones     []domain.TrafficZone
 }
 
 type MapCache struct {
@@ -77,16 +78,17 @@ func BuildCachedMap(snap mapspace.MapSnapshot) *CachedMap {
 		OutEdges:        make(map[uuid.UUID][]domain.Edge, len(snap.Nodes)),
 		UndirectedEdges: make(map[uuid.UUID][]uuid.UUID, len(snap.Nodes)),
 		SubMapByID:      make(map[uuid.UUID]domain.SubMap, len(snap.SubMaps)),
-		SubMapFloor:     make(map[int]domain.SubMap, len(snap.SubMaps)),
+		SubMapsByFloor:  make(map[int][]domain.SubMap),
 		StationByID:     make(map[uuid.UUID]domain.Station, len(snap.Stations)),
 		StationByNodeID: make(map[uuid.UUID]domain.Station, len(snap.Stations)),
 		StationLinks:    make(map[uuid.UUID][]uuid.UUID, len(snap.TopologyLinks)),
 		BindingByID:     make(map[uuid.UUID]domain.LocationBinding, len(snap.Bindings)),
 		APByBinding:     make(map[uuid.UUID]domain.BindingAccessPoint, len(snap.AccessPoints)),
+		TrafficZones:    snap.TrafficZones,
 	}
 	for _, sm := range snap.SubMaps {
 		cm.SubMapByID[sm.ID] = sm
-		cm.SubMapFloor[sm.FloorNo] = sm
+		cm.SubMapsByFloor[sm.FloorNo] = append(cm.SubMapsByFloor[sm.FloorNo], sm)
 	}
 	for _, n := range snap.Nodes {
 		cm.NodeByID[n.ID] = n
@@ -196,4 +198,50 @@ func (cm *CachedMap) ResolveServedStationCodes(bindingID uuid.UUID) []string {
 	}
 
 	return result
+}
+
+// ResolveSubMapForFloor picks the best sub_map for a given floor number,
+// preferring one matching preferredAreaID (or a unified multi-area sub_map with AreaID == nil).
+func (cm *CachedMap) ResolveSubMapForFloor(floorNo int, preferredAreaID *uuid.UUID) (domain.SubMap, bool) {
+	if cm == nil {
+		return domain.SubMap{}, false
+	}
+	candidates := cm.SubMapsByFloor[floorNo]
+	if len(candidates) == 0 {
+		return domain.SubMap{}, false
+	}
+	if preferredAreaID != nil && *preferredAreaID != uuid.Nil {
+		for _, sm := range candidates {
+			if sm.AreaID != nil && *sm.AreaID == *preferredAreaID {
+				return sm, true
+			}
+		}
+	}
+	for _, sm := range candidates {
+		if sm.AreaID == nil {
+			return sm, true
+		}
+	}
+	return candidates[0], true
+}
+
+// BlockedNodeIDs returns node IDs that are currently blocked by NO_ENTRY or locked TrafficZones.
+func (cm *CachedMap) BlockedNodeIDs() map[uuid.UUID]bool {
+	blocked := make(map[uuid.UUID]bool)
+	if cm == nil {
+		return blocked
+	}
+	for _, tz := range cm.TrafficZones {
+		if !tz.IsLocked && tz.ZoneType != domain.TrafficZoneNoEntry {
+			continue
+		}
+		for _, code := range tz.NodeCodes {
+			if n, ok := cm.NodeByCode[code]; ok {
+				if tz.SubMapID == nil || *tz.SubMapID == n.SubMapID {
+					blocked[n.ID] = true
+				}
+			}
+		}
+	}
+	return blocked
 }

@@ -31,7 +31,7 @@ export interface WcsEnvelope<T = any> {
 
 export async function wcsFetch<T = any>(
   endpoint: string,
-  options: RequestInit & { params?: Record<string, string> } = {},
+  options: RequestInit & { params?: Record<string, string>; timeoutMs?: number } = {},
 ): Promise<T> {
   const baseUrl = getWcsBaseUrl();
   const path = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
@@ -42,18 +42,31 @@ export async function wcsFetch<T = any>(
     if (sp.toString()) url += `?${sp.toString()}`;
   }
 
-  const { params: _params, ...fetchOptions } = options;
+  const { params: _params, timeoutMs = 15000, ...fetchOptions } = options;
   const headers: Record<string, string> = {
     Accept: 'application/json',
     ...(fetchOptions.body ? { 'Content-Type': 'application/json' } : {}),
     ...(fetchOptions.headers as Record<string, string> | undefined),
   };
 
-  const res = await fetch(url, {
-    ...fetchOptions,
-    headers,
-    cache: 'no-store',
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      ...fetchOptions,
+      headers,
+      cache: 'no-store',
+      signal: fetchOptions.signal ?? controller.signal,
+    });
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      throw new Error(`Kết nối tới Go WCS quá thời gian (${Math.round(timeoutMs / 1000)}s): ${path}`);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
 
   const contentType = res.headers.get('content-type') || '';
   const isJson = contentType.includes('application/json');
