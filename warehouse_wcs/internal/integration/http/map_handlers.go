@@ -3,6 +3,9 @@ package httpadapter
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"time"
@@ -303,6 +306,11 @@ func (s *Server) notifyMapPublished(siteID uuid.UUID, mv domain.MapVersion) {
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if s.opts.WMSWebhookSecret != "" {
+		mac := hmac.New(sha256.New, []byte(s.opts.WMSWebhookSecret))
+		mac.Write(body)
+		req.Header.Set("X-WCS-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+	}
 	client := &http.Client{Timeout: 5 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {

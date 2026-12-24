@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Inject, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Inject, Param, Post, Query, Req } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiParam, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { Permissions } from '../auth/decorators/permissions.decorator.js';
 import { Public } from '../auth/decorators/public.decorator.js';
@@ -79,7 +79,13 @@ export class MapSyncController {
   @Public()
   @Post('webhook/map-published')
   @ApiOperation({ summary: 'Webhook nội bộ nhận sự kiện map.published từ Go WCS' })
-  webhookMapPublished(@Body() payload: MapPublishedWebhookDto) {
+  webhookMapPublished(
+    @Body() payload: MapPublishedWebhookDto,
+    @Headers('x-wcs-signature') signature?: string,
+    @Headers('x-wcs-webhook-secret') secretHeader?: string,
+    @Req() req?: { rawBody?: Buffer | string },
+  ) {
+    this.mapSync.verifyWebhookAuth(payload || {}, signature, secretHeader, req?.rawBody);
     return this.mapSync.handleMapPublishedWebhook(payload || {});
   }
 }

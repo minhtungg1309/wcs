@@ -27,6 +27,7 @@ type memMapRepo struct {
 	stations map[uuid.UUID]domain.Station
 	links    map[uuid.UUID]domain.TopologyLink
 	zones    map[uuid.UUID]domain.TrafficZone
+	catalogs map[uuid.UUID]domain.LocationCatalog
 	bindings map[uuid.UUID]domain.LocationBinding
 	aps      map[uuid.UUID]domain.BindingAccessPoint
 }
@@ -42,6 +43,7 @@ func newMemMapRepo() *memMapRepo {
 		stations: make(map[uuid.UUID]domain.Station),
 		links:    make(map[uuid.UUID]domain.TopologyLink),
 		zones:    make(map[uuid.UUID]domain.TrafficZone),
+		catalogs: make(map[uuid.UUID]domain.LocationCatalog),
 		bindings: make(map[uuid.UUID]domain.LocationBinding),
 		aps:      make(map[uuid.UUID]domain.BindingAccessPoint),
 	}
@@ -350,12 +352,33 @@ func (m *memMapRepo) DeleteTrafficZone(_ context.Context, id uuid.UUID) error {
 }
 
 func (m *memMapRepo) UpsertLocationCatalog(_ context.Context, cat domain.LocationCatalog) (domain.LocationCatalog, error) {
+	for id, ex := range m.catalogs {
+		if ex.SiteID == cat.SiteID && ex.ExternalLocationID == cat.ExternalLocationID {
+			cat.ID = id
+			m.catalogs[id] = cat
+			return cat, nil
+		}
+	}
+	m.catalogs[cat.ID] = cat
 	return cat, nil
+}
+func (m *memMapRepo) ListLocationCatalogBySite(_ context.Context, siteID uuid.UUID) ([]domain.LocationCatalog, error) {
+	var out []domain.LocationCatalog
+	for _, cat := range m.catalogs {
+		if cat.SiteID == siteID {
+			out = append(out, cat)
+		}
+	}
+	return out, nil
 }
 func (m *memMapRepo) PairLocationBindingsByCatalog(_ context.Context, siteID, catalogID uuid.UUID, externalLocationID, locationCode string, physicalSlotRef *string) (int64, error) {
 	var n int64
 	for id, b := range m.bindings {
 		if b.SiteID != siteID {
+			continue
+		}
+		mv, ok := m.versions[b.MapVersionID]
+		if !ok || mv.Status != domain.MapVersionDraft {
 			continue
 		}
 		if (physicalSlotRef != nil && *physicalSlotRef != "" && b.PhysicalSlotRef == *physicalSlotRef) || b.LocationCode == locationCode {
@@ -691,5 +714,75 @@ func TestMapGuards_MultiArea_AreaDelete_TrafficZoneRules_And_DoubleDeepValidatio
 	}
 	if noEntry.MaxDevices != 0 {
 		t.Fatalf("expected NO_ENTRY max_devices=0, got %d", noEntry.MaxDevices)
+	}
+}
+
+func TestSyncLocationCatalog_DoesNotMutatePublishedVersion_AndExportFallsBackToCatalog(t *testing.T) {
+	ctx := context.Background()
+	repo := newMemMapRepo()
+	svc := NewService(repo, fakeTxManager{})
+
+	site, err := svc.UpsertSite(ctx, UpsertSiteInput{SiteCode: "SITE-IMMUTABLE", Name: "Immutable Site"})
+	if err != nil {
+		t.Fatalf("upsert site failed: %v", err)
+	}
+	area, err := svc.UpsertOperationalArea(ctx, site.ID, UpsertAreaInput{
+		Code: "TOWER-M1", Name: "Tower M1", AreaType: domain.AreaTypeDirectStorage, DispatchOwner: domain.DispatchOwnerWCS,
+	})
+	if err != nil {
+		t.Fatalf("upsert area failed: %v", err)
+	}
+	mv, err := svc.CreateDraftMapVersion(ctx, site.ID)
+	if err != nil {
+		t.Fatalf("create version failed: %v", err)
+	}
+	sm, err := svc.UpsertSubMap(ctx, mv.ID, UpsertSubMapInput{AreaID: &area.ID, Code: "L01", FloorNo: 1})
+	if err != nil {
+		t.Fatalf("upsert submap failed: %v", err)
+	}
+	err = svc.SaveSubMapLayout(ctx, sm.ID, SaveSubMapLayoutInput{
+		Nodes: []LayoutNodeInput{{Code: "N1", X: 0, Y: 0, PointType: "STORAGE"}},
+		Bindings: []LayoutBindingInput{{
+			LocationCode: "M1-A-L01-D1", AreaID: &area.ID, LocationType: domain.LocationTypeStorage,
+			BindingType: domain.BindingGraphNode, PhysicalSlotRef: "M1:A:L01:D1", AccessNodeCode: "N1",
+			DepthIndex: 1, DeviceAddress: json.RawMessage(`{"side":"A","level":1}`),
+		}},
+	})
+	if err != nil {
+		t.Fatalf("save layout failed: %v", err)
+	}
+	if _, _, err := svc.PublishMapVersion(ctx, site.ID, mv.ID); err != nil {
+		t.Fatalf("publish failed: %v", err)
+	}
+
+	// Sync WMS catalog AFTER publish: PUBLISHED binding must NOT be mutated, but ExportMapForWMS resolves via catalog
+	res, err := svc.SyncLocationCatalog(ctx, site.ID, SyncLocationCatalogInput{
+		CatalogRevision: 1,
+		Items: []SyncLocationCatalogItem{{
+			ExternalLocationID: "wms-loc-uuid-123",
+			LocationCode:       "M1-A-L01-D1",
+			LocationType:       domain.LocationTypeStorage,
+		}},
+	})
+	if err != nil {
+		t.Fatalf("sync catalog failed: %v", err)
+	}
+	if res.BindingsPaired != 0 {
+		t.Fatalf("expected 0 published bindings mutated, got %d", res.BindingsPaired)
+	}
+
+	// Verify stored PUBLISHED binding remained untouched (ExternalLocationID == nil)
+	storedBindings, _ := repo.ListLocationBindingsByVersion(ctx, mv.ID)
+	if len(storedBindings) != 1 || storedBindings[0].ExternalLocationID != nil {
+		t.Fatalf("expected published binding to stay immutable with nil ExternalLocationID")
+	}
+
+	// Verify ExportMapForWMS still returns ExternalLocationID via wcs.location_catalog fallback
+	exported, err := svc.ExportMapForWMS(ctx, site.ID, &mv.ID)
+	if err != nil {
+		t.Fatalf("export failed: %v", err)
+	}
+	if len(exported.Locations) != 1 || exported.Locations[0].ExternalLocationID == nil || *exported.Locations[0].ExternalLocationID != "wms-loc-uuid-123" {
+		t.Fatalf("expected ExportMapForWMS to resolve external_location_id via catalog, got %+v", exported.Locations)
 	}
 }

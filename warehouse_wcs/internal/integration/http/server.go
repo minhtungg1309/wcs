@@ -17,9 +17,10 @@ import (
 )
 
 type Options struct {
-	Mode          string
-	EnableSwagger bool
-	WMSWebhookURL string
+	Mode             string
+	EnableSwagger    bool
+	WMSWebhookURL    string
+	WMSWebhookSecret string
 }
 
 type Server struct {

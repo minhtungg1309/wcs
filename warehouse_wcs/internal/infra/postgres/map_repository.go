@@ -580,14 +580,65 @@ RETURNING id, site_id, external_location_id, location_code, location_type, wms_e
 	return out, nil
 }
 
-func (r *MapRepository) PairLocationBindingsByCatalog(ctx context.Context, siteID, catalogID uuid.UUID, externalLocationID, locationCode string, physicalSlotRef *string) (int64, error) {
-	const clearStale = `
-UPDATE wcs.location_bindings
-SET catalog_id = NULL, external_location_id = NULL, updated_at = NOW()
+func (r *MapRepository) ListLocationCatalogBySite(ctx context.Context, siteID uuid.UUID) ([]domain.LocationCatalog, error) {
+	const query = `
+SELECT id, site_id, external_location_id, location_code, location_type, wms_enabled, catalog_revision, metadata, synced_at
+FROM wcs.location_catalog
 WHERE site_id = $1
-  AND external_location_id = $2
-  AND location_code <> $3
-  AND ($4::text IS NULL OR physical_slot_ref <> $4::text)`
+ORDER BY location_code ASC`
+
+	var (
+		rows pgx.Rows
+		err  error
+	)
+	if tx, ok := txFromContext(ctx); ok {
+		rows, err = tx.Query(ctx, query, siteID)
+	} else {
+		rows, err = r.pool.Query(ctx, query, siteID)
+	}
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	defer rows.Close()
+
+	var out []domain.LocationCatalog
+	for rows.Next() {
+		var item domain.LocationCatalog
+		var locType string
+		var meta []byte
+		if err := rows.Scan(
+			&item.ID,
+			&item.SiteID,
+			&item.ExternalLocationID,
+			&item.LocationCode,
+			&locType,
+			&item.WMSEnabled,
+			&item.CatalogRevision,
+			&meta,
+			&item.SyncedAt,
+		); err != nil {
+			return nil, mapPGError(err)
+		}
+		item.LocationType = domain.LocationType(locType)
+		item.Metadata = meta
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func (r *MapRepository) PairLocationBindingsByCatalog(ctx context.Context, siteID, catalogID uuid.UUID, externalLocationID, locationCode string, physicalSlotRef *string) (int64, error) {
+	// Only mutate DRAFT map versions; PUBLISHED and RETIRED versions are strictly immutable.
+	// Runtime and ExportMapForWMS resolve latest WMS external_location_id via wcs.location_catalog.
+	const clearStale = `
+UPDATE wcs.location_bindings lb
+SET catalog_id = NULL, external_location_id = NULL, updated_at = NOW()
+FROM wcs.map_versions mv
+WHERE lb.map_version_id = mv.id
+  AND mv.status = 'DRAFT'
+  AND lb.site_id = $1
+  AND lb.external_location_id = $2
+  AND lb.location_code <> $3
+  AND ($4::text IS NULL OR lb.physical_slot_ref <> $4::text)`
 
 	const pairSQL = `
 UPDATE wcs.location_bindings lb
@@ -597,7 +648,7 @@ SET catalog_id = $2,
 FROM wcs.map_versions mv
 WHERE lb.map_version_id = mv.id
   AND lb.site_id = $1
-  AND mv.status IN ('DRAFT', 'PUBLISHED')
+  AND mv.status = 'DRAFT'
   AND (
     ($5::text IS NOT NULL AND $5::text <> '' AND lb.physical_slot_ref = $5::text)
     OR lb.location_code = $4

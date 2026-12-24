@@ -19,7 +19,8 @@ type Config struct {
 }
 
 type WMSConfig struct {
-	WebhookURL string `mapstructure:"webhook_url"`
+	WebhookURL    string `mapstructure:"webhook_url"`
+	WebhookSecret string `mapstructure:"webhook_secret"`
 }
 
 type GatewayConfig struct {

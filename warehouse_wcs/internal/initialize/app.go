@@ -100,10 +100,15 @@ func Build(ctx context.Context, cfgPath string) (*App, error) {
 
 	execSvc := execution.NewService(execRepo, wfRepo, mapRepo, txMgr, adapterReg, deviceSvc, mapCache, worldState, log)
 
+	wmsWebhookSecret := os.Getenv("WCS_WMS_WEBHOOK_SECRET")
+	if wmsWebhookSecret == "" {
+		wmsWebhookSecret = cfg.WMS.WebhookSecret
+	}
 	api := httpadapter.NewServer(mapSvc, execSvc, deviceSvc, log, httpadapter.Options{
-		Mode:          cfg.Server.Mode,
-		EnableSwagger: cfg.Server.EnableSwagger,
-		WMSWebhookURL: cfg.WMS.WebhookURL,
+		Mode:             cfg.Server.Mode,
+		EnableSwagger:    cfg.Server.EnableSwagger,
+		WMSWebhookURL:    cfg.WMS.WebhookURL,
+		WMSWebhookSecret: wmsWebhookSecret,
 	})
 	httpSrv := &http.Server{
 		Addr:              fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port),

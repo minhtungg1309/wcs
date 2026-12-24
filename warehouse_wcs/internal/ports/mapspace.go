@@ -65,6 +65,7 @@ type MapRepository interface {
 
 	// Location Catalog & Bindings
 	UpsertLocationCatalog(ctx context.Context, cat domain.LocationCatalog) (domain.LocationCatalog, error)
+	ListLocationCatalogBySite(ctx context.Context, siteID uuid.UUID) ([]domain.LocationCatalog, error)
 	PairLocationBindingsByCatalog(ctx context.Context, siteID, catalogID uuid.UUID, externalLocationID, locationCode string, physicalSlotRef *string) (int64, error)
 	UpsertLocationBinding(ctx context.Context, b domain.LocationBinding) (domain.LocationBinding, error)
 	ListLocationBindingsByVersion(ctx context.Context, mapVersionID uuid.UUID) ([]domain.LocationBinding, error)

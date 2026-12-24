@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { ConflictException, Inject, Injectable } from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service.js';
 import { Prisma } from '../../generated/prisma-client/client.js';
 import type { WcsExportMapResult } from './wcs.client.js';
@@ -144,20 +144,23 @@ export class MapSyncRepository {
     });
   }
 
-  async loadWarehouseSyncContext(warehouseId: string) {
+  async loadWarehouseSyncContext(
+    warehouseId: string,
+    client: PrismaService | Prisma.TransactionClient = this.prisma,
+  ) {
     const [towers, locations, activeJobs] = await Promise.all([
-      this.prisma.tower.findMany({
+      client.tower.findMany({
         where: { warehouse_id: warehouseId },
         orderBy: [{ tower_order: 'asc' }, { code: 'asc' }],
       }),
-      this.prisma.location.findMany({
+      client.location.findMany({
         where: { warehouse_id: warehouseId },
         include: {
           tray: { select: { id: true, tray_code: true, is_deleted: true } },
           waiting_tray: { select: { id: true, tray_code: true, is_deleted: true } },
         },
       }),
-      this.prisma.job.findMany({
+      client.job.findMany({
         where: {
           warehouse_id: warehouseId,
           status: { in: ['PENDING', 'RUNNING'] },
@@ -189,10 +192,38 @@ export class MapSyncRepository {
   async applyMapSync(
     warehouseId: string,
     exported: WcsExportMapResult,
+    options?: { expected_revision?: number },
   ): Promise<SyncApplyResult> {
-    const context = await this.loadWarehouseSyncContext(warehouseId);
-
     return this.prisma.$transaction(async (tx) => {
+      // Lock the warehouse row to serialize concurrent map syncs and guard revision
+      const lockedRows = await tx.$queryRaw<Array<{ id: string; map_revision: number | null }>>`
+        SELECT id, map_revision
+        FROM warehouses
+        WHERE id = ${warehouseId} AND is_deleted = false
+        FOR UPDATE
+      `;
+      if (!lockedRows.length) {
+        throw new ConflictException('Kho không tồn tại hoặc đã bị xóa.');
+      }
+
+      if (
+        options?.expected_revision !== undefined &&
+        options.expected_revision !== null
+      ) {
+        const currentSync = await tx.wcsMapSync.findUnique({
+          where: { warehouse_id: warehouseId },
+          select: { synced_revision: true },
+        });
+        const currentRev =
+          currentSync?.synced_revision ?? lockedRows[0].map_revision ?? 0;
+        if (currentRev !== options.expected_revision) {
+          throw new ConflictException(
+            `Bản đồ kho đã thay đổi (revision hiện tại: ${currentRev}, yêu cầu: ${options.expected_revision}). Vui lòng tải lại trước khi đồng bộ.`,
+          );
+        }
+      }
+
+      const context = await this.loadWarehouseSyncContext(warehouseId, tx);
       // 1. Upsert Towers from exported areas
       const existingTowerByAreaId = new Map(
         context.towers
@@ -356,12 +387,19 @@ export class MapSyncRepository {
         }
       }
 
-      // 3. Handle old locations not present in the new WCS map
+      // 3. Handle old WCS-sourced locations not present in the new WCS map.
+      // Never disable/delete manual WMS-sourced locations (source !== 'WCS').
       const conflicts: SyncConflictItem[] = [];
       let locationsDisabled = 0;
 
       for (const oldLoc of context.locations) {
-        if (oldLoc.is_deleted || matchedLocationIds.has(oldLoc.id)) continue;
+        if (
+          oldLoc.is_deleted ||
+          matchedLocationIds.has(oldLoc.id) ||
+          oldLoc.source !== 'WCS'
+        ) {
+          continue;
+        }
 
         const tray =
           (oldLoc.tray && !oldLoc.tray.is_deleted ? oldLoc.tray : null) ||

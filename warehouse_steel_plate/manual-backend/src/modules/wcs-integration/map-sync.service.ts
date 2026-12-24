@@ -1,3 +1,4 @@
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import {
   BadRequestException,
   Inject,
@@ -6,6 +7,7 @@ import {
   NotFoundException,
   OnModuleDestroy,
   OnModuleInit,
+  UnauthorizedException,
 } from '@nestjs/common';
 import {
   MapSyncRepository,
@@ -21,6 +23,7 @@ export interface LinkWarehouseWcsDto {
 export interface SyncWarehouseWcsDto {
   wcs_site_id?: string;
   version_id?: string;
+  expected_revision?: number;
 }
 
 export interface MapPublishedWebhookDto {
@@ -285,7 +288,13 @@ export class MapSyncService implements OnModuleInit, OnModuleDestroy {
     const conflicts: SyncConflictItem[] = [];
 
     for (const oldLoc of context.locations) {
-      if (oldLoc.is_deleted || matchedIds.has(oldLoc.id)) continue;
+      if (
+        oldLoc.is_deleted ||
+        matchedIds.has(oldLoc.id) ||
+        oldLoc.source !== 'WCS'
+      ) {
+        continue;
+      }
       const tray =
         (oldLoc.tray && !oldLoc.tray.is_deleted ? oldLoc.tray : null) ||
         (oldLoc.waiting_tray && !oldLoc.waiting_tray.is_deleted
@@ -366,7 +375,9 @@ export class MapSyncService implements OnModuleInit, OnModuleDestroy {
       const exported = await this.withRetry(() =>
         this.wcsClient.exportMap(siteId!, dto?.version_id),
       );
-      const applied = await this.repo.applyMapSync(warehouseId, exported);
+      const applied = await this.repo.applyMapSync(warehouseId, exported, {
+        expected_revision: dto?.expected_revision,
+      });
 
       // Pair WMS Location IDs back to WCS catalog & bindings
       const catalogItems: WcsSyncCatalogItemInput[] = applied.synced_locations.map(
@@ -416,6 +427,55 @@ export class MapSyncService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  verifyWebhookAuth(
+    payload: MapPublishedWebhookDto,
+    signatureHeader?: string,
+    secretHeader?: string,
+    rawBody?: Buffer | string,
+  ): void {
+    const expectedSecret = (process.env.WCS_WEBHOOK_SECRET || '').trim();
+    if (!expectedSecret) {
+      if (process.env.NODE_ENV === 'production') {
+        throw new UnauthorizedException(
+          'WCS_WEBHOOK_SECRET chưa được cấu hình trên môi trường production',
+        );
+      }
+      this.logger.warn(
+        'WCS_WEBHOOK_SECRET chưa được cấu hình; bỏ qua kiểm tra chữ ký webhook ở môi trường dev.',
+      );
+      return;
+    }
+
+    const safeEquals = (a: string, b: string): boolean => {
+      const bufA = Buffer.from(a, 'utf8');
+      const bufB = Buffer.from(b, 'utf8');
+      if (bufA.length !== bufB.length) return false;
+      return timingSafeEqual(bufA, bufB);
+    };
+
+    if (signatureHeader && signatureHeader.trim()) {
+      const provided = signatureHeader.trim().replace(/^sha256=/i, '');
+      const bodyStr =
+        rawBody !== undefined
+          ? Buffer.isBuffer(rawBody)
+            ? rawBody.toString('utf8')
+            : String(rawBody)
+          : JSON.stringify(payload ?? {});
+      const computed = createHmac('sha256', expectedSecret)
+        .update(bodyStr)
+        .digest('hex');
+      if (safeEquals(provided.toLowerCase(), computed.toLowerCase())) {
+        return;
+      }
+    }
+
+    if (secretHeader && safeEquals(secretHeader.trim(), expectedSecret)) {
+      return;
+    }
+
+    throw new UnauthorizedException('Chữ ký webhook WCS không hợp lệ');
+  }
+
   async handleMapPublishedWebhook(payload: MapPublishedWebhookDto) {
     let wh = payload.external_site_id
       ? await this.repo.findWarehouseWithSync(payload.external_site_id)
@@ -427,6 +487,7 @@ export class MapSyncService implements OnModuleInit, OnModuleDestroy {
       return {
         acknowledged: true,
         synced: false,
+        update_available: false,
         reason: 'No matching WMS warehouse linked to this WCS site',
       };
     }
@@ -440,17 +501,43 @@ export class MapSyncService implements OnModuleInit, OnModuleDestroy {
       return {
         acknowledged: true,
         synced: false,
+        update_available: false,
         reason: `Revision ${payload.map_revision} already synced`,
+      };
+    }
+
+    const autoApply = process.env.WCS_SYNC_AUTO_APPLY === 'true';
+    if (!autoApply) {
+      const siteId = payload.site_id || wh.wcs_site_id || '';
+      if (siteId) {
+        await this.repo.upsertSyncStatus(wh.id, siteId, {
+          status: 'PENDING',
+          error_message: null,
+        });
+      }
+      this.logger.log(
+        `Webhook map.published received for ${wh.code} (rev ${currentRev} -> ${payload.map_revision ?? 'latest'}); marked PENDING for manual approval.`,
+      );
+      return {
+        acknowledged: true,
+        synced: false,
+        update_available: true,
+        warehouse_id: wh.id,
+        current_revision: currentRev,
+        latest_wcs_revision: payload.map_revision ?? null,
+        reason: 'Marked PENDING for manual preview & sync approval',
       };
     }
 
     const result = await this.syncMap(wh.id, {
       wcs_site_id: payload.site_id || wh.wcs_site_id || undefined,
       version_id: payload.map_version_id,
+      expected_revision: currentRev,
     });
     return {
       acknowledged: true,
       synced: true,
+      update_available: false,
       warehouse_id: wh.id,
       map_revision: result.map_revision,
       locations_created: result.locations_created,
@@ -463,21 +550,28 @@ export class MapSyncService implements OnModuleInit, OnModuleDestroy {
     if (this.pollingInFlight) return;
     this.pollingInFlight = true;
     try {
+      const autoApply = process.env.WCS_SYNC_AUTO_APPLY === 'true';
       const warehouses = await this.repo.listWcsLinkedWarehouses();
       for (const wh of warehouses) {
         if (!wh.wcs_site_id) continue;
         try {
           const exported = await this.wcsClient.exportMap(wh.wcs_site_id);
           const currentRev = wh.wcs_map_sync?.synced_revision ?? wh.map_revision ?? 0;
-          if (
-            exported.map_revision > currentRev ||
-            wh.wcs_map_sync?.status === 'FAILED' ||
-            wh.wcs_map_sync?.status === 'PENDING'
-          ) {
-            this.logger.log(
-              `Auto-syncing warehouse ${wh.code} from WCS revision ${currentRev} -> ${exported.map_revision}`,
-            );
-            await this.syncMap(wh.id);
+          if (exported.map_revision > currentRev) {
+            if (autoApply) {
+              this.logger.log(
+                `Auto-syncing warehouse ${wh.code} from WCS revision ${currentRev} -> ${exported.map_revision}`,
+              );
+              await this.syncMap(wh.id, { expected_revision: currentRev });
+            } else if (wh.wcs_map_sync?.status !== 'PENDING') {
+              this.logger.log(
+                `Detected new WCS map revision for ${wh.code} (${currentRev} -> ${exported.map_revision}); marking PENDING.`,
+              );
+              await this.repo.upsertSyncStatus(wh.id, wh.wcs_site_id, {
+                status: 'PENDING',
+                error_message: null,
+              });
+            }
           }
         } catch {
           // Silent skip during background poll when WCS is offline

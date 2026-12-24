@@ -1731,8 +1731,24 @@ func (s *Service) ExportMapForWMS(ctx context.Context, siteID uuid.UUID, version
 		})
 	}
 
+	catalogByCode := make(map[string]string)
+	if catalogs, catErr := s.repo.ListLocationCatalogBySite(ctx, siteID); catErr == nil {
+		for _, cat := range catalogs {
+			if cat.ExternalLocationID != "" && cat.LocationCode != "" {
+				catalogByCode[strings.ToUpper(strings.TrimSpace(cat.LocationCode))] = cat.ExternalLocationID
+			}
+		}
+	}
+
 	outLocs := make([]ExportMapLocation, 0, len(bindings))
 	for _, b := range bindings {
+		extLocID := b.ExternalLocationID
+		if extLocID == nil || *extLocID == "" {
+			if mappedID, ok := catalogByCode[strings.ToUpper(strings.TrimSpace(b.LocationCode))]; ok {
+				idCopy := mappedID
+				extLocID = &idCopy
+			}
+		}
 		var side string
 		var levelPtr *int
 		var handoffDir string
@@ -1765,7 +1781,7 @@ func (s *Service) ExportMapForWMS(ctx context.Context, siteID uuid.UUID, version
 		outLocs = append(outLocs, ExportMapLocation{
 			ID:                 b.ID,
 			PhysicalSlotRef:    b.PhysicalSlotRef,
-			ExternalLocationID: b.ExternalLocationID,
+			ExternalLocationID: extLocID,
 			AreaID:             b.AreaID,
 			Code:               b.LocationCode,
 			Type:               b.LocationType,

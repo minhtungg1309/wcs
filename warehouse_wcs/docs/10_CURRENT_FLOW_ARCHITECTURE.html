@@ -1,0 +1,796 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kiến trúc 4 tầng chi tiết: WMS → Go WCS → Device Gateway → Thiết bị</title>
+  <style>
+    :root {
+      --background: #f8fafc;
+      --content: #f1f5f9;
+      --card: #ffffff;
+      --border: #cbd5e1;
+      --foreground: #0f172a;
+      --muted-foreground: #475569;
+      --code-foreground: #0f172a;
+      --primary: #2563eb;
+      --primary-foreground: #ffffff;
+      --chart-1: #2563eb;
+      --chart-2: #0d9488;
+      --chart-3: #ea580c;
+      --chart-4: #7c3aed;
+      --chart-5: #dc2626;
+      --success: #16a34a;
+      --warning: #d97706;
+    }
+    html.dark {
+      --background: #0b1120;
+      --content: #111827;
+      --card: #1e293b;
+      --border: #334155;
+      --foreground: #f1f5f9;
+      --muted-foreground: #94a3b8;
+      --code-foreground: #e2e8f0;
+      --primary: #3b82f6;
+      --primary-foreground: #ffffff;
+      --chart-1: #60a5fa;
+      --chart-2: #2dd4bf;
+      --chart-3: #fb923c;
+      --chart-4: #a78bfa;
+      --chart-5: #f87171;
+      --success: #4ade80;
+      --warning: #fbbf24;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px;
+      background: var(--background);
+      color: var(--foreground);
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      font-size: 14px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+    .container {
+      max-width: 1440px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    h1 { margin: 0; font-size: 19px; font-weight: 700; letter-spacing: -0.01em; }
+    .subtitle { margin: 4px 0 0; font-size: 12px; color: var(--muted-foreground); }
+    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .flow-btn, .theme-btn, .view-btn {
+      font-size: 12px; font-weight: 600; padding: 6px 12px; border-radius: 6px;
+      border: 1px solid var(--border); background: var(--card); color: var(--foreground);
+      cursor: pointer; transition: all 0.15s ease;
+    }
+    .flow-btn:hover, .theme-btn:hover, .view-btn:hover { border-color: var(--primary); }
+    .flow-btn[data-active="true"], .view-btn[data-active="true"] {
+      background: var(--primary); color: var(--primary-foreground); border-color: var(--primary);
+    }
+    .hidden { display: none !important; }
+    .legend {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 14px;
+      font-size: 12px; color: var(--muted-foreground);
+      background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 8px 14px;
+    }
+    .legend-item { display: inline-flex; align-items: center; gap: 6px; }
+    .line-swatch { width: 22px; height: 2px; display: inline-block; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+    .svg-wrap { overflow-x: auto; }
+    svg text {
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      font-size: 12px; fill: var(--foreground); user-select: none;
+    }
+    .svg-title { font-size: 13px; font-weight: 700; }
+    .svg-layer-label { font-size: 12px; font-weight: 700; letter-spacing: 0.04em; }
+    .svg-sub { font-size: 12px; fill: var(--muted-foreground); }
+    .svg-proto { font-size: 12px; font-weight: 600; }
+    .edge-group, .node-group { transition: opacity 0.2s ease; }
+    .dimmed { opacity: 0.14; }
+    @keyframes dashFlow { to { stroke-dashoffset: -24; } }
+    .edge-active path.flow-line {
+      stroke-dasharray: 8 4;
+      animation: dashFlow 0.8s linear infinite;
+      stroke-width: 2.8;
+    }
+    .summary-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 10px; margin-top: 8px;
+    }
+    .summary-box {
+      background: var(--content); border: 1px solid var(--border); border-radius: 8px;
+      padding: 10px 12px; font-size: 12px;
+    }
+    .summary-box .muted { color: var(--muted-foreground); margin-top: 4px; }
+    code { font-family: Consolas, ui-monospace, monospace; font-size: 11.5px; color: var(--code-foreground); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div>
+        <h1>Kiến trúc 4 tầng &amp; Luồng chi tiết theo Codebase hiện tại</h1>
+        <p class="subtitle">
+          Đối chiếu trực tiếp từ <code>warehouse_steel_plate</code> · <code>warehouse_wcs/internal/initialize/app.go</code> · <code>device_gateway/internal/initialize/app.go</code> · <code>contracts/device/v1/device.proto</code>.
+        </p>
+      </div>
+      <div class="controls">
+        <button class="view-btn" data-view="arch" data-active="true">Kiến trúc 4 tầng</button>
+        <button class="view-btn" data-view="e2e" data-active="false">Luồng E2E (Phiếu → Thiết bị → Tồn kho)</button>
+        <button id="theme-toggle" class="theme-btn">Dark / Light</button>
+      </div>
+    </div>
+
+    <div id="view-arch" style="display: flex; flex-direction: column; gap: 14px;">
+      <div class="controls">
+        <button class="flow-btn" data-flow="all" data-active="true">Tất cả luồng</button>
+        <button class="flow-btn" data-flow="map-edit" data-active="false">1. Thiết lập &amp; Publish Map</button>
+        <button class="flow-btn" data-flow="map-sync" data-active="false">2. Đồng bộ Map (WCS ↔ WMS)</button>
+        <button class="flow-btn" data-flow="monitor" data-active="false">3. Telemetry &amp; Giám sát Realtime</button>
+        <button class="flow-btn" data-flow="exec" data-active="false">4. Thực thi Lệnh (gRPC Stream)</button>
+      </div>
+
+    <div class="legend">
+      <strong style="color: var(--foreground)">Kênh &amp; Giao thức:</strong>
+      <span class="legend-item"><span class="line-swatch" style="background: var(--chart-1)"></span> HTTP REST (WMS)</span>
+      <span class="legend-item"><span class="line-swatch" style="background: var(--chart-4)"></span> Socket.IO / EventEmitter2</span>
+      <span class="legend-item"><span class="line-swatch" style="background: var(--success)"></span> WCS ↔ WMS Sync / HMAC Webhook / Runtime</span>
+      <span class="legend-item"><span class="line-swatch" style="background: var(--chart-2)"></span> WCS ↔ Gateway (gRPC Control Plane)</span>
+      <span class="legend-item"><span class="line-swatch" style="background: var(--chart-5)"></span> Redis Realtime State Bus (Gateway → Redis → WCS)</span>
+      <span class="legend-item"><span class="line-swatch" style="background: var(--chart-3)"></span> Drivers ↔ Thiết bị (TCP / MQTT / Virtual)</span>
+      <span class="legend-item"><span class="line-swatch" style="border-top: 2px dashed var(--warning); height: 0"></span> Chưa nối / Planned</span>
+    </div>
+
+    <!-- 4-LAYER COMPLETE ARCHITECTURE SVG -->
+    <div class="card svg-wrap">
+      <svg id="arch-svg" viewBox="0 0 1360 1330" style="width: 100%; min-width: 1160px; height: auto; display: block;" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker id="m-wms" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--chart-1)" />
+          </marker>
+          <marker id="m-wcs" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--chart-2)" />
+          </marker>
+          <marker id="m-gw" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--chart-3)" />
+          </marker>
+          <marker id="m-sync" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--success)" />
+          </marker>
+          <marker id="m-ws" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--chart-4)" />
+          </marker>
+          <marker id="m-redis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--chart-5)" />
+          </marker>
+          <marker id="m-todo" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--warning)" />
+          </marker>
+          <marker id="m-db" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--muted-foreground)" />
+          </marker>
+        </defs>
+
+        <!-- ==================== LAYER 4 (TOP): WMS ==================== -->
+        <rect x="14" y="14" width="1332" height="266" rx="14" fill="var(--content)" stroke="var(--chart-1)" stroke-width="2" />
+        <rect x="30" y="24" width="530" height="26" rx="6" fill="var(--card)" stroke="var(--chart-1)" stroke-width="1" />
+        <text x="42" y="41" class="svg-layer-label" style="fill: var(--chart-1)">TẦNG 4 (TRÊN CÙNG) · WMS — NGHIỆP VỤ &amp; TỒN KHO (warehouse_steel_plate)</text>
+        <text x="1328" y="41" text-anchor="end" class="svg-sub">Quyết định: NHẬP / XUẤT KHAY NÀO, TỪ ĐÂU ĐẾN ĐÂU · Kho thủ công chạy khép kín ở tầng này</text>
+
+        <g class="node-group" data-flows="all map-sync monitor exec">
+          <rect x="30" y="62" width="320" height="202" rx="10" fill="var(--card)" stroke="var(--chart-1)" stroke-width="1.6" />
+          <text x="46" y="84" class="svg-title">WMS Frontend (Next.js · :3001)</text>
+          <text x="46" y="106" class="svg-sub">• Phiếu nhập/xuất, Duyệt, Khay, Vật tư</text>
+          <text x="46" y="125" class="svg-sub">• Thiết lập: Lưới 2D (MANUAL) | Chỉ đọc (WCS)</text>
+          <text x="46" y="144" class="svg-sub">• Giám sát 2D/3D:</text>
+          <text x="56" y="162" class="svg-sub">- LogicalMonitorMap (Tháp WCS)</text>
+          <text x="56" y="180" class="svg-sub">- WarehouseMap (Lưới 2D Thủ công)</text>
+          <text x="46" y="206" font-weight="600" style="fill: var(--warning)">⚠ MonitorPanels (cột phải): còn mock</text>
+        </g>
+
+        <g class="node-group" data-flows="all map-sync monitor exec">
+          <rect x="444" y="62" width="484" height="202" rx="10" fill="var(--card)" stroke="var(--chart-1)" stroke-width="1.8" />
+          <text x="460" y="84" class="svg-title">WMS Backend (NestJS Monolith · /api)</text>
+
+          <rect x="458" y="96" width="222" height="86" rx="7" fill="var(--content)" stroke="var(--border)" />
+          <text x="468" y="114" font-weight="700">Nghiệp vụ lõi</text>
+          <text x="468" y="131" class="svg-sub">• warehouse / tower-map</text>
+          <text x="468" y="147" class="svg-sub">• orders / trays / materials</text>
+          <text x="468" y="163" class="svg-sub">• jobs + double-deep-planner</text>
+          <text x="468" y="177" class="svg-sub">• tray-movement (Thủ công)</text>
+
+          <rect x="690" y="96" width="224" height="86" rx="7" fill="var(--content)" stroke="var(--chart-4)" />
+          <text x="700" y="114" font-weight="700" style="fill: var(--chart-4)">RealtimeGateway (WS)</text>
+          <text x="700" y="132" class="svg-sub">• Nghe EventEmitter2 nội bộ</text>
+          <text x="700" y="149" class="svg-sub">• location.status.updated</text>
+          <text x="700" y="166" class="svg-sub">• job.status.updated</text>
+
+          <rect x="458" y="190" width="456" height="62" rx="7" fill="var(--content)" stroke="var(--success)" stroke-width="1.4" />
+          <text x="468" y="208" font-weight="700" style="fill: var(--success)">wcs-integration (MapSyncService + WcsClient)</text>
+          <text x="468" y="225" class="svg-sub">• Verify HMAC Webhook · Poll 60s → gắn PENDING · GET /runtime</text>
+          <text x="468" y="242" class="svg-sub">• Preview &amp; Sync: $transaction + FOR UPDATE + expected_revision (chỉ xóa source=WCS)</text>
+        </g>
+
+        <g class="node-group" data-flows="all map-sync monitor exec">
+          <rect x="1016" y="62" width="312" height="202" rx="10" fill="var(--card)" stroke="var(--chart-1)" stroke-width="1.6" />
+          <text x="1032" y="84" class="svg-title">PostgreSQL · WMS DB</text>
+          <text x="1032" y="106" class="svg-sub">• Kho WCS: towers, locations (node_id=NULL),</text>
+          <text x="1042" y="123" class="svg-sub">wcs_map_syncs</text>
+          <text x="1032" y="144" class="svg-sub">• Kho Thủ công: warehouse_elevations,</text>
+          <text x="1042" y="161" class="svg-sub">zones, zone_types (9 mã khóa), nodes</text>
+          <text x="1032" y="182" class="svg-sub">• Tồn kho: trays, jobs, orders, materials</text>
+          <text x="1032" y="210" font-weight="600" style="fill: var(--warning)">⚠ Chưa chạy unique-indexes.sql</text>
+        </g>
+
+        <g class="edge-group" data-flows="all map-sync monitor exec">
+          <path class="flow-line" d="M 350 124 L 442 124" stroke="var(--chart-1)" stroke-width="2" fill="none" marker-end="url(#m-wms)" marker-start="url(#m-wms)" />
+          <text x="396" y="116" text-anchor="middle" class="svg-proto" style="fill: var(--chart-1)">REST (JWT)</text>
+        </g>
+        <g class="edge-group" data-flows="all monitor exec">
+          <path class="flow-line" d="M 444 170 L 352 170" stroke="var(--chart-4)" stroke-width="2" fill="none" marker-end="url(#m-ws)" />
+          <text x="398" y="188" text-anchor="middle" class="svg-proto" style="fill: var(--chart-4)">Socket.IO</text>
+        </g>
+        <g class="edge-group" data-flows="all map-sync monitor exec">
+          <path class="flow-line" d="M 928 162 L 1014 162" stroke="var(--muted-foreground)" stroke-width="2" fill="none" marker-end="url(#m-db)" marker-start="url(#m-db)" />
+          <text x="971" y="152" text-anchor="middle" class="svg-proto">Prisma SQL</text>
+          <text x="971" y="178" text-anchor="middle" class="svg-sub">FOR UPDATE</text>
+        </g>
+
+        <!-- ==================== CORRIDOR 4 <-> 3: WMS <-> WCS CORE ==================== -->
+        <rect x="14" y="292" width="1332" height="118" rx="10" fill="var(--background)" stroke="var(--border)" stroke-dasharray="5 4" />
+        <text x="30" y="310" class="svg-sub" font-weight="700">KÊNH TẦNG 4 (WMS) ↔ TẦNG 3 (Go WCS CORE) — HTTP REST + WEBHOOK HMAC-SHA256</text>
+
+        <g class="edge-group" data-flows="all map-edit map-sync">
+          <path class="flow-line" d="M 476 422 L 476 266" stroke="var(--success)" stroke-width="2.2" fill="none" marker-end="url(#m-sync)" />
+          <rect x="30" y="324" width="234" height="44" rx="7" fill="var(--card)" stroke="var(--success)" />
+          <text x="147" y="342" text-anchor="middle" class="svg-proto" style="fill: var(--success)">▲ Webhook map.published</text>
+          <text x="147" y="358" text-anchor="middle" class="svg-sub">HMAC-SHA256 → PENDING</text>
+        </g>
+
+        <g class="edge-group" data-flows="all map-sync">
+          <path class="flow-line" d="M 552 422 L 552 266" stroke="var(--success)" stroke-width="2.2" fill="none" marker-end="url(#m-sync)" marker-start="url(#m-sync)" />
+          <rect x="284" y="324" width="224" height="44" rx="7" fill="var(--card)" stroke="var(--success)" />
+          <text x="396" y="342" text-anchor="middle" class="svg-proto" style="fill: var(--success)">▲ GET /export-map (LÊN)</text>
+          <text x="396" y="358" text-anchor="middle" class="svg-sub">Preview · Sync · Poll 60s</text>
+        </g>
+
+        <g class="edge-group" data-flows="all map-sync">
+          <path class="flow-line" d="M 664 266 L 664 420" stroke="var(--success)" stroke-width="2.2" fill="none" marker-end="url(#m-sync)" />
+          <rect x="528" y="324" width="224" height="44" rx="7" fill="var(--card)" stroke="var(--success)" />
+          <text x="640" y="342" text-anchor="middle" class="svg-proto" style="fill: var(--success)">▼ POST /location-catalog</text>
+          <text x="640" y="358" text-anchor="middle" class="svg-sub">Trả WMS UUID (chỉ pair DRAFT)</text>
+        </g>
+
+        <g class="edge-group" data-flows="all monitor">
+          <path class="flow-line" d="M 824 422 L 824 266" stroke="var(--success)" stroke-width="2.2" fill="none" marker-end="url(#m-sync)" />
+          <rect x="774" y="324" width="214" height="44" rx="7" fill="var(--card)" stroke="var(--success)" />
+          <text x="881" y="342" text-anchor="middle" class="svg-proto" style="fill: var(--success)">▲ GET /runtime (LÊN)</text>
+          <text x="881" y="358" text-anchor="middle" class="svg-sub">Devices · LoadUnits · Jobs</text>
+        </g>
+
+        <g class="edge-group" data-flows="all exec">
+          <path class="flow-line" d="M 896 266 L 896 384 L 1166 384 L 1166 420" stroke="var(--warning)" stroke-width="2.2" stroke-dasharray="6 4" fill="none" marker-end="url(#m-todo)" marker-start="url(#m-todo)" />
+          <rect x="1012" y="320" width="316" height="52" rx="7" fill="var(--card)" stroke="var(--warning)" stroke-dasharray="4 3" />
+          <text x="1170" y="338" text-anchor="middle" class="svg-proto" style="fill: var(--warning)">▼ POST /executions · ▲ Outbox / Events</text>
+          <text x="1170" y="355" text-anchor="middle" class="svg-sub">CHƯA NỐI: EXPLICIT_PLAN / picked / placed / failed</text>
+        </g>
+
+        <!-- ==================== LAYER 3: GO WCS CORE ==================== -->
+        <rect x="14" y="422" width="1332" height="276" rx="14" fill="var(--content)" stroke="var(--chart-2)" stroke-width="2" />
+        <rect x="30" y="432" width="540" height="26" rx="6" fill="var(--card)" stroke="var(--chart-2)" stroke-width="1" />
+        <text x="42" y="449" class="svg-layer-label" style="fill: var(--chart-2)">TẦNG 3 · Go WCS CORE — BẢN ĐỒ VẬT LÝ &amp; ĐIỀU PHỐI (warehouse_wcs + manual-frontend)</text>
+        <text x="1328" y="449" text-anchor="end" class="svg-sub">Tách hoàn toàn khỏi giao thức hãng · Chỉ nói chuyện tầng dưới qua gRPC (Control) &amp; Redis (State)</text>
+
+        <!-- WCS FE -->
+        <g class="node-group" data-flows="all map-edit">
+          <rect x="30" y="470" width="286" height="210" rx="10" fill="var(--card)" stroke="var(--chart-2)" stroke-width="1.6" />
+          <text x="46" y="492" class="svg-title">WCS Map Editor FE (Next.js)</text>
+          <text x="46" y="512" class="svg-sub">Công cụ kỹ sư thuộc tầng WCS</text>
+          <text x="46" y="534" class="svg-sub">• Tab 1-2: Site, Version, Brush + Area</text>
+          <text x="46" y="553" class="svg-sub">• Tab 3: Topology Links (Lifter dọc)</text>
+          <text x="46" y="572" class="svg-sub">• Tab 4: TrafficZone Lock realtime</text>
+          <text x="46" y="591" class="svg-sub">• Tab 5: Binding &amp; device_address</text>
+          <text x="46" y="618" font-weight="600" style="fill: var(--success)">✓ Đã dọn sạch toàn bộ code WMS</text>
+        </g>
+
+        <!-- Go WCS Core -->
+        <g class="node-group" data-flows="all map-edit map-sync monitor exec">
+          <rect x="406" y="470" width="522" height="210" rx="10" fill="var(--card)" stroke="var(--chart-2)" stroke-width="1.8" />
+          <text x="422" y="492" class="svg-title">Go WCS Core (Gin HTTP · :8090/api/v1/wcs)</text>
+
+          <rect x="420" y="502" width="494" height="68" rx="7" fill="var(--content)" stroke="var(--chart-2)" />
+          <text x="430" y="519" font-weight="700" style="fill: var(--chart-2)">mapspace.Service (Single Source of Truth cho Bản đồ vật lý)</text>
+          <text x="430" y="536" class="svg-sub">• 1 SubMap = 1 tầng (AreaID=NULL) + multi OperationalArea · Double-deep</text>
+          <text x="430" y="553" class="svg-sub">• Publish (bất biến) + HMAC Webhook · ExportMap fallback location_catalog</text>
+
+          <rect x="420" y="578" width="234" height="90" rx="7" fill="var(--content)" stroke="var(--border)" />
+          <text x="430" y="595" font-weight="700">engine &amp; execution</text>
+          <text x="430" y="612" class="svg-sub">• MapCache (SubMapsByFloor)</text>
+          <text x="430" y="628" class="svg-sub">• LeaseManager (PG → Redis Mirror)</text>
+          <text x="430" y="644" class="svg-sub">• CreateExecution + WorkflowEngine</text>
+          <text x="430" y="660" class="svg-sub">• BlockedNodeIDs() (TrafficZone)</text>
+
+          <rect x="664" y="578" width="250" height="90" rx="7" fill="var(--content)" stroke="var(--chart-2)" stroke-width="1.4" />
+          <text x="674" y="595" font-weight="700" style="fill: var(--chart-2)">device.Service &amp; Adapter Registry</text>
+          <text x="674" y="612" class="svg-sub">• gateway.NewGRPCAdapter("REAL")</text>
+          <text x="674" y="628" class="svg-sub">• gateway.NewGRPCAdapter("SIM")</text>
+          <text x="674" y="644" class="svg-sub">• redisstate.Reader (đọc State nóng)</text>
+          <text x="674" y="660" class="svg-sub">• Chọn thiết bị theo Area/Class/Mode</text>
+        </g>
+
+        <!-- WCS Postgres -->
+        <g class="node-group" data-flows="all map-edit map-sync exec">
+          <rect x="1016" y="470" width="312" height="210" rx="10" fill="var(--card)" stroke="var(--chart-2)" stroke-width="1.6" />
+          <text x="1032" y="492" class="svg-title">PostgreSQL · WCS (schema: wcs)</text>
+          <text x="1032" y="514" class="svg-sub">• sites, operational_areas (FK RESTRICT)</text>
+          <text x="1032" y="532" class="svg-sub">• map_versions, sub_maps, nodes, edges</text>
+          <text x="1032" y="550" class="svg-sub">• stations, topology_links, traffic_zones</text>
+          <text x="1032" y="568" class="svg-sub">• location_bindings, location_catalog</text>
+          <text x="1032" y="586" class="svg-sub">• devices, execution_jobs, leases, outbox</text>
+          <text x="1032" y="614" font-weight="600" style="fill: var(--warning)">⚠ Migration 000007_area_fk_restrict</text>
+        </g>
+
+        <!-- Horizontal arrows inside Layer 3 -->
+        <g class="edge-group" data-flows="all map-edit">
+          <path class="flow-line" d="M 316 572 L 404 572" stroke="var(--chart-2)" stroke-width="2" fill="none" marker-end="url(#m-wcs)" marker-start="url(#m-wcs)" />
+          <text x="360" y="562" text-anchor="middle" class="svg-proto" style="fill: var(--chart-2)">HTTP REST</text>
+          <text x="360" y="588" text-anchor="middle" class="svg-sub">/api/v1/wcs</text>
+        </g>
+        <g class="edge-group" data-flows="all map-edit map-sync exec">
+          <path class="flow-line" d="M 928 560 L 1014 560" stroke="var(--muted-foreground)" stroke-width="2" fill="none" marker-end="url(#m-db)" marker-start="url(#m-db)" />
+          <text x="971" y="550" text-anchor="middle" class="svg-proto">pgxpool</text>
+          <text x="971" y="576" text-anchor="middle" class="svg-sub">SQL wcs.*</text>
+        </g>
+
+        <!-- ==================== CORRIDOR 3 <-> 2: gRPC CONTROL PLANE + SHARED REDIS BUS ==================== -->
+        <rect x="14" y="710" width="1332" height="126" rx="10" fill="var(--background)" stroke="var(--border)" stroke-dasharray="5 4" />
+        <text x="30" y="728" class="svg-sub" font-weight="700">KÊNH TẦNG 3 (Go WCS) ↔ TẦNG 2 (DEVICE GATEWAY) — TÁCH RIÊNG CONTROL PLANE (gRPC) &amp; STATE BUS (REDIS)</text>
+
+        <!-- gRPC Control Plane (Left-Center) -->
+        <g class="edge-group" data-flows="all monitor exec">
+          <path class="flow-line" d="M 700 668 L 700 848" stroke="var(--chart-2)" stroke-width="2.4" fill="none" marker-end="url(#m-wcs)" />
+          <path class="flow-line" d="M 760 850 L 760 670" stroke="var(--chart-2)" stroke-width="2.4" fill="none" marker-end="url(#m-wcs)" />
+
+          <rect x="240" y="742" width="440" height="78" rx="8" fill="var(--card)" stroke="var(--chart-2)" stroke-width="1.5" />
+          <text x="460" y="762" text-anchor="middle" class="svg-proto" style="fill: var(--chart-2)">▼ / ▲ gRPC Control Plane (contracts/device/v1/device.proto)</text>
+          <text x="460" y="780" text-anchor="middle" class="svg-sub">• Execute(Command) → stream CommandEvent (Server Streaming)</text>
+          <text x="460" y="796" text-anchor="middle" class="svg-sub">• ValidateCommand · QueryState · Cancel · RegisterSimulation</text>
+          <text x="460" y="812" text-anchor="middle" class="svg-sub">Tách riêng 2 kênh adapter REAL &amp; SIM (SIM/REAL guard cả 2 đầu)</text>
+        </g>
+
+        <!-- SHARED REDIS REALTIME STATE BUS (Right) -->
+        <g class="node-group" data-flows="all monitor exec">
+          <rect x="940" y="740" width="388" height="82" rx="9" fill="var(--card)" stroke="var(--chart-5)" stroke-width="1.8" />
+          <text x="956" y="761" class="svg-title" style="fill: var(--chart-5)">Redis · Realtime State Bus (Dùng chung WCS &amp; Gateway)</text>
+          <text x="956" y="780" class="svg-sub">• Gateway telemetry.Writer GHI trạng thái nóng (vị trí, pin, op_state)</text>
+          <text x="956" y="797" class="svg-sub">• WCS device.Service (redisstate.Reader) ĐỌC nhanh phục vụ /runtime</text>
+          <text x="956" y="814" class="svg-sub">• WCS LeaseManager.Mirror() đồng bộ lease lên Redis</text>
+        </g>
+        <g class="edge-group" data-flows="all monitor exec">
+          <!-- Gateway -> Redis (Write Telemetry) -->
+          <path class="flow-line" d="M 1030 850 L 1030 824" stroke="var(--chart-5)" stroke-width="2.2" fill="none" marker-end="url(#m-redis)" />
+          <!-- Redis -> WCS (Read State + Mirror) -->
+          <path class="flow-line" d="M 940 762 L 874 762 L 874 670" stroke="var(--chart-5)" stroke-width="2.2" fill="none" marker-end="url(#m-redis)" marker-start="url(#m-redis)" />
+        </g>
+
+        <!-- ==================== LAYER 2: DEVICE GATEWAY ==================== -->
+        <rect x="14" y="850" width="1332" height="224" rx="14" fill="var(--content)" stroke="var(--chart-3)" stroke-width="2" />
+        <rect x="30" y="860" width="600" height="26" rx="6" fill="var(--card)" stroke="var(--chart-3)" stroke-width="1" />
+        <text x="42" y="877" class="svg-layer-label" style="fill: var(--chart-3)">TẦNG 2 · DEVICE GATEWAY — SERVICE ĐỘC LẬP, JOURNAL &amp; DRIVERS (device_gateway)</text>
+        <text x="1328" y="877" text-anchor="end" class="svg-sub">Sở hữu: Command Journal · Receipt Replay · Telemetry Writer · Virtual Snapshots · Hardware Drivers</text>
+
+        <!-- Gateway Server + Telemetry -->
+        <g class="node-group" data-flows="all monitor exec">
+          <rect x="30" y="898" width="278" height="162" rx="10" fill="var(--card)" stroke="var(--chart-3)" stroke-width="1.6" />
+          <text x="44" y="920" class="svg-title">gRPC Server &amp; Telemetry Core</text>
+          <text x="44" y="940" class="svg-sub">• Ports: :9096 (virtual) · :9095 (SEER)</text>
+          <text x="44" y="957" class="svg-sub">  :9098 (Shuttle 4D SIM)</text>
+          <text x="44" y="976" class="svg-sub">• Command Serialization &amp; Journal</text>
+          <text x="44" y="993" class="svg-sub">• Receipt Replay &amp; SIM/REAL Guard</text>
+          <text x="44" y="1012" class="svg-sub">• telemetry.Writer (chu kỳ định kỳ):</text>
+          <text x="52" y="1029" class="svg-sub">→ Ghi nóng Redis + lịch sử TimescaleDB</text>
+          <text x="44" y="1048" class="svg-sub">• DriverFactory: SN → Local Driver</text>
+        </g>
+
+        <!-- 4 Drivers -->
+        <g class="node-group" data-flows="all monitor exec">
+          <rect x="328" y="898" width="166" height="162" rx="9" fill="var(--card)" stroke="var(--chart-3)" stroke-width="1.4" />
+          <text x="340" y="920" class="svg-title">Virtual Driver</text>
+          <text x="340" y="939" class="svg-sub">device_simulator/</text>
+          <text x="340" y="955" class="svg-sub">virtual/</text>
+          <text x="340" y="978" class="svg-sub">• virtual_tower</text>
+          <text x="340" y="995" class="svg-sub">• virtual_amr</text>
+          <text x="340" y="1015" class="svg-sub">• Lưu snapshot DB</text>
+          <text x="340" y="1044" font-weight="600" style="fill: var(--success)">✓ :9096 (SIM)</text>
+
+          <rect x="506" y="898" width="166" height="162" rx="9" fill="var(--card)" stroke="var(--chart-3)" stroke-width="1.4" />
+          <text x="518" y="920" class="svg-title">SEER Driver</text>
+          <text x="518" y="939" class="svg-sub">drivers/seer/</text>
+          <text x="518" y="955" class="svg-sub">protocol/tcp/</text>
+          <text x="518" y="978" class="svg-sub">• TCP Wire Proto</text>
+          <text x="518" y="995" class="svg-sub">• Port 19204</text>
+          <text x="518" y="1012" class="svg-sub">• Port 19206</text>
+          <text x="518" y="1044" font-weight="600" style="fill: var(--success)">✓ :9095</text>
+
+          <rect x="684" y="898" width="166" height="162" rx="9" fill="var(--card)" stroke="var(--chart-3)" stroke-width="1.4" />
+          <text x="696" y="920" class="svg-title">Shuttle 4D Driver</text>
+          <text x="696" y="939" class="svg-sub">drivers/shuttle/</text>
+          <text x="696" y="955" class="svg-sub">protocol/mqtt/</text>
+          <text x="696" y="978" class="svg-sub">• MQTT (:1883)</text>
+          <text x="696" y="995" class="svg-sub">• Prod: EMQX</text>
+          <text x="696" y="1012" class="svg-sub">  Cluster ≥ 3 node</text>
+          <text x="696" y="1044" font-weight="600" style="fill: var(--success)">✓ :9098</text>
+
+          <rect x="862" y="898" width="166" height="162" rx="9" fill="var(--card)" stroke="var(--warning)" stroke-dasharray="4 3" stroke-width="1.4" />
+          <text x="874" y="920" class="svg-title">PLC Tower Driver</text>
+          <text x="874" y="939" class="svg-sub">drivers/plc/</text>
+          <text x="874" y="978" class="svg-sub">• Modbus TCP</text>
+          <text x="874" y="995" class="svg-sub">• Siemens S7</text>
+          <text x="874" y="1012" class="svg-sub">• Tháp M1 / M2</text>
+          <text x="874" y="1044" font-weight="600" style="fill: var(--warning)">⏳ Planned</text>
+        </g>
+
+        <!-- Gateway Postgres + TimescaleDB -->
+        <g class="node-group" data-flows="all monitor exec">
+          <rect x="1050" y="898" width="278" height="162" rx="10" fill="var(--card)" stroke="var(--chart-3)" stroke-width="1.6" />
+          <text x="1064" y="920" class="svg-title">PostgreSQL + TimescaleDB (Gateway)</text>
+          <text x="1064" y="942" class="svg-sub">• 001_base.sql: Device Registry (SN),</text>
+          <text x="1074" y="959" class="svg-sub">Gateway Claim, Command Journal,</text>
+          <text x="1074" y="976" class="svg-sub">Virtual Device Snapshots</text>
+          <text x="1064" y="998" class="svg-sub">• 002_timescale.sql: Hypertable lịch sử</text>
+          <text x="1074" y="1015" class="svg-sub">telemetry (x/y/z, pin, op_state)</text>
+          <text x="1064" y="1042" font-weight="600" style="fill: var(--success)">✓ Tự migrate &amp; seed khi boot</text>
+        </g>
+
+        <!-- Internal Gateway arrows -->
+        <g class="edge-group" data-flows="all monitor exec">
+          <path class="flow-line" d="M 308 978 L 326 978" stroke="var(--chart-3)" stroke-width="2" fill="none" marker-end="url(#m-gw)" />
+          <path class="flow-line" d="M 1028 978 L 1048 978" stroke="var(--muted-foreground)" stroke-width="2" fill="none" marker-end="url(#m-db)" marker-start="url(#m-db)" />
+        </g>
+
+        <!-- ==================== CORRIDOR 2 <-> 1: DRIVERS <-> FIELD DEVICES ==================== -->
+        <g class="edge-group" data-flows="all monitor exec">
+          <path class="flow-line" d="M 411 1060 L 411 1166" stroke="var(--chart-3)" stroke-width="2" fill="none" marker-end="url(#m-gw)" marker-start="url(#m-gw)" />
+          <rect x="334" y="1100" width="154" height="24" rx="5" fill="var(--card)" stroke="var(--chart-3)" />
+          <text x="411" y="1116" text-anchor="middle" class="svg-proto" style="fill: var(--chart-3)">In-Process Virtual</text>
+
+          <path class="flow-line" d="M 589 1060 L 589 1166" stroke="var(--chart-3)" stroke-width="2" fill="none" marker-end="url(#m-gw)" marker-start="url(#m-gw)" />
+          <rect x="512" y="1100" width="154" height="24" rx="5" fill="var(--card)" stroke="var(--chart-3)" />
+          <text x="589" y="1116" text-anchor="middle" class="svg-proto" style="fill: var(--chart-3)">TCP 19204 / 19206</text>
+
+          <path class="flow-line" d="M 767 1060 L 767 1166" stroke="var(--chart-3)" stroke-width="2" fill="none" marker-end="url(#m-gw)" marker-start="url(#m-gw)" />
+          <rect x="684" y="1100" width="166" height="24" rx="5" fill="var(--card)" stroke="var(--chart-3)" />
+          <text x="767" y="1116" text-anchor="middle" class="svg-proto" style="fill: var(--chart-3)">MQTT :1883 / EMQX</text>
+
+          <path class="flow-line" d="M 945 1060 L 945 1166" stroke="var(--warning)" stroke-width="2" stroke-dasharray="5 4" fill="none" marker-end="url(#m-todo)" marker-start="url(#m-todo)" />
+          <rect x="866" y="1100" width="158" height="24" rx="5" fill="var(--card)" stroke="var(--warning)" stroke-dasharray="4 3" />
+          <text x="945" y="1116" text-anchor="middle" class="svg-proto" style="fill: var(--warning)">Modbus TCP / S7</text>
+        </g>
+
+        <!-- ==================== LAYER 1 (BOTTOM): FIELD DEVICES ==================== -->
+        <rect x="14" y="1168" width="1332" height="148" rx="14" fill="var(--content)" stroke="var(--border)" stroke-width="2" />
+        <rect x="30" y="1178" width="530" height="26" rx="6" fill="var(--card)" stroke="var(--border)" stroke-width="1" />
+        <text x="42" y="1195" class="svg-layer-label">TẦNG 1 (DƯỚI CÙNG) · THIẾT BỊ HIỆN TRƯỜNG &amp; SIMULATORS (device_simulator · shuttle)</text>
+
+        <g class="node-group" data-flows="all monitor exec">
+          <rect x="30" y="1216" width="278" height="84" rx="9" fill="var(--card)" stroke="var(--border)" stroke-width="1.4" />
+          <text x="46" y="1240" class="svg-title">Cảm biến &amp; Phản hồi hiện trường</text>
+          <text x="46" y="1260" class="svg-sub">Vị trí tầng, cảm biến khay, E-Stop, pin</text>
+          <text x="46" y="1278" class="svg-sub">→ bắn ngược lên Drivers → Redis + DB</text>
+
+          <rect x="328" y="1216" width="166" height="84" rx="9" fill="var(--card)" stroke="var(--border)" stroke-width="1.4" />
+          <text x="340" y="1240" class="svg-title">Virtual Tower/AMR</text>
+          <text x="340" y="1260" class="svg-sub">LIFTER-M1 / AMR</text>
+          <text x="340" y="1278" class="svg-sub">chạy trong SIM</text>
+
+          <rect x="506" y="1216" width="166" height="84" rx="9" fill="var(--card)" stroke="var(--border)" stroke-width="1.4" />
+          <text x="518" y="1240" class="svg-title">SEER AMR / Sim</text>
+          <text x="518" y="1260" class="svg-sub">cmd/seer (TCP)</text>
+          <text x="518" y="1278" class="svg-sub">hoặc Robot thật</text>
+
+          <rect x="684" y="1216" width="166" height="84" rx="9" fill="var(--card)" stroke="var(--border)" stroke-width="1.4" />
+          <text x="696" y="1240" class="svg-title">Shuttle 4D / Sim</text>
+          <text x="696" y="1260" class="svg-sub">shuttle_simulator.py</text>
+          <text x="696" y="1278" class="svg-sub">hoặc Shuttle thật</text>
+
+          <rect x="862" y="1216" width="166" height="84" rx="9" fill="var(--card)" stroke="var(--border)" stroke-width="1.4" />
+          <text x="874" y="1240" class="svg-title">PLC Tháp M1/M2</text>
+          <text x="874" y="1260" class="svg-sub">Lifter L01..L06</text>
+          <text x="874" y="1278" class="svg-sub">Shuttle Double-Deep</text>
+
+          <rect x="1050" y="1216" width="278" height="84" rx="9" fill="var(--card)" stroke="var(--border)" stroke-width="1.4" />
+          <text x="1064" y="1240" class="svg-title">MQTT Broker (Mosquitto / EMQX)</text>
+          <text x="1064" y="1260" class="svg-sub">Dev: Mosquitto 127.0.0.1:1883</text>
+          <text x="1064" y="1278" class="svg-sub">Prod: EMQX Cluster ≥ 3 node (HA)</text>
+        </g>
+      </svg>
+    </div>
+
+    <!-- Step-by-step Summary -->
+    <div id="flow-summary" class="card">
+      <div style="font-weight: 700; font-size: 14px;">Kiến trúc 4 tầng &amp; tách biệt Control Plane / State Bus trong codebase hiện tại</div>
+      <div class="summary-grid">
+        <div class="summary-box">
+          <div style="font-weight: 700; color: var(--chart-1)">Tầng 4 · WMS (warehouse_steel_plate)</div>
+          <div class="muted">Nghiệp vụ tồn kho, phiếu nhập/xuất, kho thủ công. Nhận bản đồ từ WCS qua HMAC Webhook + <code>FOR UPDATE</code> Sync; lấy thiết bị qua <code>GET /runtime</code>.</div>
+        </div>
+        <div class="summary-box">
+          <div style="font-weight: 700; color: var(--chart-2)">Tầng 3 · Go WCS Core (warehouse_wcs)</div>
+          <div class="muted">Bản đồ vật lý (<code>SubMap</code>/<code>OperationalArea</code>), lập lộ trình, workflow, <code>LeaseManager</code>. Gọi xuống Gateway qua gRPC (tách <code>REAL</code>/<code>SIM</code>) và đọc trạng thái nóng từ Redis.</div>
+        </div>
+        <div class="summary-box">
+          <div style="font-weight: 700; color: var(--chart-3)">Tầng 2 · Device Gateway (device_gateway)</div>
+          <div class="muted">gRPC Server độc lập, giữ Command Journal + Virtual Snapshots + lịch sử telemetry trên <strong>PostgreSQL/TimescaleDB riêng</strong>, bắn trạng thái nóng lên <strong>Redis</strong>, và chạy 4 Hardware Drivers.</div>
+        </div>
+        <div class="summary-box">
+          <div style="font-weight: 700; color: var(--foreground)">Tầng 1 · Thiết bị &amp; Simulators</div>
+          <div class="muted">Virtual Tower/AMR, SEER AMR (TCP 19204/19206), Shuttle 4D (MQTT :1883 / EMQX Cluster), và PLC Tháp thật (Modbus TCP / Siemens S7).</div>
+        </div>
+      </div>
+    </div>
+    </div> <!-- /#view-arch -->
+
+    <!-- ==================== VIEW 2: FULL E2E SEQUENCE DIAGRAM ==================== -->
+    <div id="view-e2e" class="hidden" style="display: flex; flex-direction: column; gap: 14px;">
+      <div class="legend">
+        <strong style="color: var(--foreground)">Trạng thái từng bước E2E trong code hiện tại:</strong>
+        <span class="legend-item"><span class="line-swatch" style="background: var(--success)"></span> Đã chạy thật (LIVE)</span>
+        <span class="legend-item"><span class="line-swatch" style="background: var(--chart-2)"></span> WCS ↔ Gateway gRPC / Driver (Đã có)</span>
+        <span class="legend-item"><span class="line-swatch" style="background: var(--chart-5)"></span> Telemetry → Redis State Bus (Đã có)</span>
+        <span class="legend-item"><span class="line-swatch" style="border-top: 2px dashed var(--warning); height: 0"></span> Chưa nối (Cầu nối WMS ↔ WCS Execution)</span>
+      </div>
+
+      <div class="card svg-wrap">
+        <svg viewBox="0 0 1360 1010" style="width: 100%; min-width: 1160px; height: auto; display: block;" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <marker id="e-ok" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--success)" />
+            </marker>
+            <marker id="e-wcs" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--chart-2)" />
+            </marker>
+            <marker id="e-gw" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--chart-3)" />
+            </marker>
+            <marker id="e-redis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--chart-5)" />
+            </marker>
+            <marker id="e-ws" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--chart-4)" />
+            </marker>
+            <marker id="e-todo" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--warning)" />
+            </marker>
+          </defs>
+
+          <!-- 6 Swimlane Headers -->
+          <rect x="20" y="14" width="180" height="46" rx="8" fill="var(--content)" stroke="var(--chart-1)" stroke-width="1.6" />
+          <text x="110" y="34" text-anchor="middle" font-weight="700">Operator / WMS FE</text>
+          <text x="110" y="50" text-anchor="middle" class="svg-sub">Next.js (:3001)</text>
+
+          <rect x="234" y="14" width="196" height="46" rx="8" fill="var(--content)" stroke="var(--chart-1)" stroke-width="1.6" />
+          <text x="332" y="34" text-anchor="middle" font-weight="700">WMS Backend + DB</text>
+          <text x="332" y="50" text-anchor="middle" class="svg-sub">NestJS · Prisma · Socket.IO</text>
+
+          <rect x="466" y="14" width="196" height="46" rx="8" fill="var(--content)" stroke="var(--chart-2)" stroke-width="1.6" />
+          <text x="564" y="34" text-anchor="middle" font-weight="700">Go WCS Core + DB</text>
+          <text x="564" y="50" text-anchor="middle" class="svg-sub">Gin (:8090) · wcs.*</text>
+
+          <rect x="698" y="14" width="176" height="46" rx="8" fill="var(--content)" stroke="var(--chart-5)" stroke-width="1.6" />
+          <text x="786" y="34" text-anchor="middle" font-weight="700">Redis State Bus</text>
+          <text x="786" y="50" text-anchor="middle" class="svg-sub">Trạng thái nóng + Lease</text>
+
+          <rect x="910" y="14" width="204" height="46" rx="8" fill="var(--content)" stroke="var(--chart-3)" stroke-width="1.6" />
+          <text x="1012" y="34" text-anchor="middle" font-weight="700">Device Gateway + DB</text>
+          <text x="1012" y="50" text-anchor="middle" class="svg-sub">gRPC · Journal · TimescaleDB</text>
+
+          <rect x="1150" y="14" width="190" height="46" rx="8" fill="var(--content)" stroke="var(--border)" stroke-width="1.6" />
+          <text x="1245" y="34" text-anchor="middle" font-weight="700">Thiết bị / Simulator</text>
+          <text x="1245" y="50" text-anchor="middle" class="svg-sub">Virtual · SEER · Shuttle · PLC</text>
+
+          <!-- Lifelines -->
+          <line x1="110" y1="60" x2="110" y2="994" stroke="var(--border)" stroke-dasharray="4 4" />
+          <line x1="332" y1="60" x2="332" y2="994" stroke="var(--border)" stroke-dasharray="4 4" />
+          <line x1="564" y1="60" x2="564" y2="994" stroke="var(--border)" stroke-dasharray="4 4" />
+          <line x1="786" y1="60" x2="786" y2="994" stroke="var(--border)" stroke-dasharray="4 4" />
+          <line x1="1012" y1="60" x2="1012" y2="994" stroke="var(--border)" stroke-dasharray="4 4" />
+          <line x1="1245" y1="60" x2="1245" y2="994" stroke="var(--border)" stroke-dasharray="4 4" />
+
+          <!-- PHASE A BANNER -->
+          <rect x="20" y="76" width="1320" height="26" rx="6" fill="var(--content)" stroke="var(--success)" />
+          <text x="34" y="93" font-weight="700" style="fill: var(--success)">PHA A · CHUẨN BỊ &amp; ĐỒNG BỘ BẢN ĐỒ VẬT LÝ (WCS → WMS → WCS) — ĐÃ LIVE 100%</text>
+
+          <!-- A1 -->
+          <line x1="564" y1="130" x2="338" y2="130" stroke="var(--success)" stroke-width="2" marker-end="url(#e-ok)" />
+          <text x="451" y="122" text-anchor="middle" font-weight="600">A1. Publish vN → Webhook map.published (HMAC-SHA256)</text>
+          <text x="451" y="145" text-anchor="middle" class="svg-sub">WMS verify chữ ký → gắn status = PENDING (không tự ghi đè)</text>
+
+          <!-- A2 -->
+          <line x1="110" y1="180" x2="326" y2="180" stroke="var(--success)" stroke-width="2" marker-end="url(#e-ok)" />
+          <text x="218" y="172" text-anchor="middle" font-weight="600">A2. Operator bấm Preview &amp; Sync</text>
+          <text x="218" y="195" text-anchor="middle" class="svg-sub">POST /sync { expected_revision }</text>
+
+          <!-- A3 -->
+          <line x1="332" y1="224" x2="558" y2="224" stroke="var(--success)" stroke-width="2" marker-end="url(#e-ok)" marker-start="url(#e-ok)" />
+          <text x="445" y="216" text-anchor="middle" font-weight="600">A3. GET /export-map → Prisma TX (FOR UPDATE) → POST /location-catalog/sync</text>
+          <text x="445" y="239" text-anchor="middle" class="svg-sub">Upsert Tower/Location (giữ ô source=WMS) · Trả WMS UUID về wcs.location_catalog (PUBLISHED bất biến)</text>
+
+          <!-- PHASE B BANNER -->
+          <rect x="20" y="264" width="1320" height="26" rx="6" fill="var(--content)" stroke="var(--chart-2)" />
+          <text x="34" y="281" font-weight="700" style="fill: var(--chart-2)">PHA B · TẠO PHIẾU, LẬP KẾ HOẠCH DOUBLE-DEEP &amp; ĐIỀU KHIỂN THIẾT BỊ</text>
+
+          <!-- B1 -->
+          <line x1="110" y1="318" x2="326" y2="318" stroke="var(--success)" stroke-width="2" marker-end="url(#e-ok)" />
+          <text x="218" y="310" text-anchor="middle" font-weight="600">B1. Tạo &amp; Duyệt Phiếu Nhập/Xuất</text>
+          <text x="218" y="333" text-anchor="middle" class="svg-sub">double-deep-planner sinh EXPLICIT_PLAN</text>
+
+          <!-- B2 (Manual branch note) -->
+          <rect x="242" y="346" width="180" height="36" rx="6" fill="var(--card)" stroke="var(--success)" />
+          <text x="332" y="362" text-anchor="middle" font-weight="600" style="fill: var(--success)">Nếu kho MANUAL:</text>
+          <text x="332" y="376" text-anchor="middle" class="svg-sub">Xác nhận ngay tại WMS ✓</text>
+
+          <!-- B3 (WMS -> WCS Execution - NOT WIRED) -->
+          <line x1="332" y1="414" x2="558" y2="414" stroke="var(--warning)" stroke-width="2.4" stroke-dasharray="6 4" marker-end="url(#e-todo)" />
+          <text x="445" y="405" text-anchor="middle" font-weight="700" style="fill: var(--warning)">B2. [CHƯA NỐI] POST /sites/:id/executions (EXPLICIT_PLAN steps)</text>
+          <text x="445" y="429" text-anchor="middle" class="svg-sub">Gửi danh sách movement (đảo khay chắn / lấy khay đích) kèm WMS Location UUID</text>
+
+          <!-- B4 (WCS -> LeaseManager + Redis Mirror) -->
+          <line x1="564" y1="462" x2="780" y2="462" stroke="var(--chart-5)" stroke-width="2" marker-end="url(#e-redis)" />
+          <text x="672" y="454" text-anchor="middle" font-weight="600">B3. Khóa Lease tài nguyên &amp; Mirror lên Redis</text>
+          <text x="672" y="477" text-anchor="middle" class="svg-sub">Resolve UUID qua location_catalog · Chọn thiết bị qua device.Service</text>
+
+          <!-- B5 (WCS -> Device Gateway gRPC) -->
+          <line x1="564" y1="514" x2="1006" y2="514" stroke="var(--chart-2)" stroke-width="2.4" marker-end="url(#e-wcs)" />
+          <text x="785" y="505" text-anchor="middle" font-weight="700" style="fill: var(--chart-2)">B4. gRPC ValidateCommand &amp; Execute(Command) [REAL / SIM Adapter]</text>
+          <text x="785" y="529" text-anchor="middle" class="svg-sub">device_gateway kiểm tra SIM/REAL guard → ghi Command Journal vào Gateway Postgres</text>
+
+          <!-- B6 (Device Gateway -> Hardware) -->
+          <line x1="1012" y1="564" x2="1239" y2="564" stroke="var(--chart-3)" stroke-width="2.2" marker-end="url(#e-gw)" />
+          <text x="1125" y="556" text-anchor="middle" font-weight="600" style="fill: var(--chart-3)">B5. Driver gửi lệnh xuống thiết bị</text>
+          <text x="1125" y="579" text-anchor="middle" class="svg-sub">Virtual / SEER TCP / Shuttle MQTT / PLC</text>
+
+          <!-- PHASE C BANNER -->
+          <rect x="20" y="604" width="1320" height="26" rx="6" fill="var(--content)" stroke="var(--chart-5)" />
+          <text x="34" y="621" font-weight="700" style="fill: var(--chart-5)">PHA C · TELEMETRY REALTIME, GIÁM SÁT &amp; CHỐT TỒN KHO (DƯỚI → LÊN)</text>
+
+          <!-- C1 -->
+          <line x1="1245" y1="658" x2="1018" y2="658" stroke="var(--chart-3)" stroke-width="2" marker-end="url(#e-gw)" />
+          <text x="1131" y="650" text-anchor="middle" font-weight="600">C1. Telemetry vị trí / tầng / pin / ACK</text>
+          <text x="1131" y="673" text-anchor="middle" class="svg-sub">Thiết bị phản hồi chu kỳ &amp; kết quả bước</text>
+
+          <!-- C2 -->
+          <line x1="1012" y1="706" x2="792" y2="706" stroke="var(--chart-5)" stroke-width="2.2" marker-end="url(#e-redis)" />
+          <text x="902" y="698" text-anchor="middle" font-weight="600" style="fill: var(--chart-5)">C2. telemetry.Writer → Redis + TimescaleDB</text>
+          <text x="902" y="721" text-anchor="middle" class="svg-sub">Ghi nóng Redis · Lưu lịch sử hypertable</text>
+
+          <!-- C3 -->
+          <line x1="1012" y1="756" x2="570" y2="756" stroke="var(--chart-2)" stroke-width="2.2" marker-end="url(#e-wcs)" />
+          <text x="791" y="748" text-anchor="middle" font-weight="600" style="fill: var(--chart-2)">C3. gRPC stream CommandEvent (RUNNING → PICKED → PLACED → DONE)</text>
+          <text x="791" y="771" text-anchor="middle" class="svg-sub">Go WCS cập nhật execution_jobs, nhả Lease và ghi wcs.wcs_outbox</text>
+
+          <!-- C4 (Monitor Runtime LIVE) -->
+          <line x1="786" y1="808" x2="116" y2="808" stroke="var(--success)" stroke-width="2" marker-end="url(#e-ok)" />
+          <text x="451" y="800" text-anchor="middle" font-weight="600" style="fill: var(--success)">C4. Giám sát thiết bị: Redis → WCS redisstate.Reader → WMS GET /runtime → LogicalMonitorMap ✓</text>
+          <text x="451" y="823" text-anchor="middle" class="svg-sub">Hiển thị Lifter/AMR realtime trên bản đồ kho WCS</text>
+
+          <!-- C5 (WCS -> WMS Event Callback - NOT WIRED) -->
+          <line x1="564" y1="864" x2="338" y2="864" stroke="var(--warning)" stroke-width="2.4" stroke-dasharray="6 4" marker-end="url(#e-todo)" />
+          <text x="451" y="855" text-anchor="middle" font-weight="700" style="fill: var(--warning)">C5. [CHƯA NỐI] Outbox Event (picked / placed / completed / failed)</text>
+          <text x="451" y="879" text-anchor="middle" class="svg-sub">WMS tự cập nhật vị trí Tray, trừ tồn kho &amp; chốt Order = COMPLETED</text>
+
+          <!-- C6 (WMS -> FE Socket.IO) -->
+          <line x1="332" y1="924" x2="116" y2="924" stroke="var(--chart-4)" stroke-width="2.2" marker-end="url(#e-ws)" />
+          <text x="224" y="916" text-anchor="middle" font-weight="600" style="fill: var(--chart-4)">C6. EventEmitter2 → Socket.IO</text>
+          <text x="224" y="939" text-anchor="middle" class="svg-sub">location.status.updated · job.status.updated</text>
+          <text x="224" y="955" text-anchor="middle" font-weight="600" style="fill: var(--warning)">⚠ MonitorPanels cột phải cần nối vào đây</text>
+        </svg>
+      </div>
+    </div> <!-- /#view-e2e -->
+  </div>
+
+  <script>
+    const FLOW_DESC = {
+      'map-edit': {
+        title: 'Luồng 1: Thiết lập & Publish Bản đồ (Tại Tầng 3 · WCS Core)',
+        steps: [
+          '1. Kỹ sư vẽ mặt cắt tầng (SubMap), OperationalArea, TopologyLink, TrafficZone trên WCS Map Editor FE (manual-frontend).',
+          '2. FE gọi HTTP REST /api/v1/wcs → Go WCS mapspace.Service kiểm tra đồ thị & double-deep → lưu qua pgxpool vào PostgreSQL (schema wcs).',
+          '3. Khi Publish: map_version chuyển PUBLISHED (bất biến), nạp MapCache và bắn Webhook POST map.published (ký HMAC-SHA256) lên Tầng 4 (WMS).'
+        ]
+      },
+      'map-sync': {
+        title: 'Luồng 2: Đồng bộ Bản đồ an toàn giữa Tầng 3 (WCS) ↔ Tầng 4 (WMS)',
+        steps: [
+          '1. Tầng 3 → Tầng 4: WMS nhận Webhook (verify HMAC) hoặc Poll 60s → chỉ gắn cờ wcs_map_syncs.status = PENDING (không tự ghi đè).',
+          '2. Operator mở WMS FE bấm Preview (GET /preview) xem diff & xung đột khay/job; bỏ qua toàn bộ ô thủ công source=WMS.',
+          '3. Operator bấm Sync (POST /sync kèm expected_revision) → Prisma $transaction + SELECT FOR UPDATE → upsert towers & locations.',
+          '4. Tầng 4 → Tầng 3: WMS gọi POST /location-catalog/sync trả WMS Location UUID về Go WCS → lưu vào wcs.location_catalog và chỉ pair DRAFT (PUBLISHED giữ nguyên bất biến).'
+        ]
+      },
+      'monitor': {
+        title: 'Luồng 3: Telemetry & Giám sát Realtime (Tầng 1 → Tầng 2 → Redis → Tầng 3 → Tầng 4)',
+        steps: [
+          '1. Tầng 1 → Tầng 2: Thiết bị / Simulator báo vị trí (x/y/z_mm, current_level), pin, trạng thái về Driver trong device_gateway.',
+          '2. Tầng 2 → Redis + TimescaleDB: telemetry.Writer định kỳ ghi trạng thái nóng vào Redis State Bus và ghi lịch sử vào PostgreSQL/TimescaleDB của Gateway.',
+          '3. Redis → Tầng 3: Go WCS device.Service đọc trạng thái nóng qua redisstate.Reader (và LeaseManager.Mirror đồng bộ lease lên Redis).',
+          '4. Tầng 3 → Tầng 4: WMS FE gọi GET /runtime lấy thiết bị phủ lên LogicalMonitorMap; tồn kho đẩy qua EventEmitter2 → Socket.IO. (MonitorPanels cột phải hiện còn mock).'
+        ]
+      },
+      'exec': {
+        title: 'Luồng 4: Thực thi Lệnh (Tầng 4 → Tầng 3 → gRPC Stream → Tầng 2 → Tầng 1)',
+        steps: [
+          '1. Kho Thủ công (ĐÃ CHẠY): Khép kín tại Tầng 4 (WMS FE → tray-movement.service → Prisma SQL → Socket.IO).',
+          '2. Tầng 4 → Tầng 3 (CHƯA NỐI — nét đứt vàng): Nối double-deep-planner (EXPLICIT_PLAN) gọi POST /sites/:id/executions xuống Go WCS Core và nhận ngược Outbox/Events.',
+          '3. Tầng 3 → Tầng 2 (ĐÃ CÓ): Go WCS chọn adapter REAL hoặc SIM trong gateway.Registry → gọi gRPC ValidateCommand & Execute(Command) nhận stream CommandEvent theo device.proto.',
+          '4. Tầng 2 → Tầng 1 (ĐÃ CÓ cho Virtual/SEER/Shuttle): device_gateway kiểm tra SIM/REAL, ghi Command Journal vào Postgres Gateway và đẩy lệnh qua Driver (Virtual / SEER TCP / Shuttle MQTT / tương lai PLC Modbus-S7) xuống thiết bị.'
+        ]
+      }
+    };
+
+    const btns = document.querySelectorAll('.flow-btn');
+    const nodes = document.querySelectorAll('.node-group');
+    const edges = document.querySelectorAll('.edge-group');
+    const summaryEl = document.getElementById('flow-summary');
+    const defaultSummaryHTML = summaryEl.innerHTML;
+
+    function selectFlow(flow) {
+      btns.forEach(b => b.dataset.active = (b.dataset.flow === flow ? 'true' : 'false'));
+      if (flow === 'all') {
+        nodes.forEach(n => n.classList.remove('dimmed'));
+        edges.forEach(e => e.classList.remove('dimmed', 'edge-active'));
+        summaryEl.innerHTML = defaultSummaryHTML;
+        return;
+      }
+      nodes.forEach(n => {
+        const list = (n.dataset.flows || '').split(' ');
+        n.classList.toggle('dimmed', !list.includes(flow));
+      });
+      edges.forEach(e => {
+        const list = (e.dataset.flows || '').split(' ');
+        const match = list.includes(flow);
+        e.classList.toggle('dimmed', !match);
+        e.classList.toggle('edge-active', match);
+      });
+      const info = FLOW_DESC[flow];
+      summaryEl.innerHTML = `
+        <div style="font-weight: 700; font-size: 14px;">${info.title}</div>
+        <div style="margin-top: 8px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--muted-foreground);">
+          ${info.steps.map(s => `<div>${s}</div>`).join('')}
+        </div>
+      `;
+    }
+
+    btns.forEach(b => b.addEventListener('click', () => selectFlow(b.dataset.flow)));
+
+    const viewBtns = document.querySelectorAll('.view-btn');
+    const viewArch = document.getElementById('view-arch');
+    const viewE2e = document.getElementById('view-e2e');
+    viewBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        const target = btn.dataset.view;
+        viewBtns.forEach(b => b.dataset.active = (b.dataset.view === target ? 'true' : 'false'));
+        viewArch.classList.toggle('hidden', target !== 'arch');
+        viewE2e.classList.toggle('hidden', target !== 'e2e');
+      });
+    });
+
+    document.getElementById('theme-toggle').addEventListener('click', () => {
+      document.documentElement.classList.toggle('dark');
+    });
+  </script>
+</body>
+</html>

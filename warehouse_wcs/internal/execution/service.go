@@ -136,6 +136,22 @@ func (s *Service) CreateExecution(ctx context.Context, siteID uuid.UUID, in Crea
 	if err != nil {
 		return ExecutionDetail{}, err
 	}
+	if catalogs, catErr := s.mapRepo.ListLocationCatalogBySite(ctx, siteID); catErr == nil && len(catalogs) > 0 {
+		catByCode := make(map[string]string, len(catalogs))
+		for _, cat := range catalogs {
+			if cat.ExternalLocationID != "" && cat.LocationCode != "" {
+				catByCode[strings.ToUpper(strings.TrimSpace(cat.LocationCode))] = cat.ExternalLocationID
+			}
+		}
+		for i := range bindings {
+			if bindings[i].ExternalLocationID == nil || *bindings[i].ExternalLocationID == "" {
+				if extID, ok := catByCode[strings.ToUpper(strings.TrimSpace(bindings[i].LocationCode))]; ok {
+					idCopy := extID
+					bindings[i].ExternalLocationID = &idCopy
+				}
+			}
+		}
+	}
 
 	loadCode := strings.TrimSpace(in.LoadUnitCode)
 	if loadCode == "" {
