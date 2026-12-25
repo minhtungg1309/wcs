@@ -13,11 +13,34 @@ import (
 type LeaseManager struct{ pool *pgxpool.Pool }
 
 func NewLeaseManager(pool *pgxpool.Pool) *LeaseManager { return &LeaseManager{pool: pool} }
+
+// ResumeVerifiedLease preserves ownership while reactivating a reconciled device.
+func (m *LeaseManager) ResumeVerifiedLease(ctx context.Context, key, owner string) error {
+	var conn pgQuerier = m.pool
+	if tx, ok := txFromContext(ctx); ok {
+		conn = tx
+	}
+	tag, err := conn.Exec(ctx, `UPDATE wcs.resource_leases SET status='HELD', reason=NULL, updated_at=now() WHERE resource_key=$1 AND owner_id=$2`, key, owner)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return fmt.Errorf("cannot resume unowned lease %s", key)
+	}
+	return nil
+}
 func (m *LeaseManager) AcquireWithWait(ctx context.Context, key, owner string) error {
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		tag, err := m.pool.Exec(ctx, "INSERT INTO wcs.resource_leases(resource_key,owner_id) VALUES($1,$2) ON CONFLICT DO NOTHING", key, owner)
+		tag, err := m.pool.Exec(ctx, `
+			INSERT INTO wcs.resource_leases(resource_key, owner_id, status)
+			VALUES($1, $2, 'HELD')
+			ON CONFLICT (resource_key) DO UPDATE
+			SET updated_at = now()
+			WHERE wcs.resource_leases.owner_id = EXCLUDED.owner_id
+			  AND wcs.resource_leases.status = 'HELD'
+		`, key, owner)
 		if err != nil {
 			return err
 		}
@@ -32,17 +55,31 @@ func (m *LeaseManager) AcquireWithWait(ctx context.Context, key, owner string) e
 	}
 }
 func (m *LeaseManager) Release(ctx context.Context, key, owner string) error {
-	tag, err := m.pool.Exec(ctx, "DELETE FROM wcs.resource_leases WHERE resource_key=$1 AND owner_id=$2 AND status='HELD'", key, owner)
+	tag, err := m.pool.Exec(ctx, "DELETE FROM wcs.resource_leases WHERE resource_key=$1 AND owner_id=$2", key, owner)
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() != 1 {
-		return fmt.Errorf("lease ownership not confirmed")
+	if tag.RowsAffected() == 1 {
+		return nil
 	}
-	return nil
+	var existingOwner string
+	err = m.pool.QueryRow(ctx, "SELECT owner_id FROM wcs.resource_leases WHERE resource_key=$1", key).Scan(&existingOwner)
+	if err != nil {
+		// Row does not exist -> already released (idempotent)
+		return nil
+	}
+	return fmt.Errorf("lease %s owned by %s, not %s", key, existingOwner, owner)
 }
 func (m *LeaseManager) Hold(ctx context.Context, key, owner, reason string) error {
-	tag, err := m.pool.Exec(ctx, "UPDATE wcs.resource_leases SET status='RECONCILIATION',reason=$3,updated_at=now() WHERE resource_key=$1 AND owner_id=$2", key, owner, reason)
+	tag, err := m.pool.Exec(ctx, `
+		INSERT INTO wcs.resource_leases(resource_key, owner_id, status, reason, updated_at)
+		VALUES($1, $2, 'RECONCILIATION', $3, now())
+		ON CONFLICT (resource_key) DO UPDATE
+		SET status = 'RECONCILIATION',
+		    reason = EXCLUDED.reason,
+		    updated_at = now()
+		WHERE wcs.resource_leases.owner_id = EXCLUDED.owner_id
+	`, key, owner, reason)
 	if err != nil {
 		return err
 	}

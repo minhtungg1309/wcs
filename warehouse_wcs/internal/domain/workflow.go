@@ -17,6 +17,7 @@ const (
 	StepActionLockResource    StepActionType = "LOCK_RESOURCE"
 	StepActionReleaseResource StepActionType = "RELEASE_RESOURCE"
 	StepActionStationIO       StepActionType = "STATION_IO"
+	StepActionDispatchTask    StepActionType = "DISPATCH_TASK"
 )
 
 type StepStatus string

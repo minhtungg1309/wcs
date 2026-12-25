@@ -87,10 +87,22 @@ type CommandValidator interface {
 	ValidateCommand(ctx context.Context, dev domain.Device, cmd domain.Command, loadCode string) error
 }
 
+// TaskReconciler allows WCS to query a vendor/fleet adapter by command/idempotency key
+// after a disconnect or timeout before deciding whether to complete, fail, or hold for verification.
+type TaskReconciler interface {
+	ReconcileCommand(ctx context.Context, dev domain.Device, cmd domain.Command) (CommandReceipt, bool, error)
+}
+
 // DeviceSelector is the application port used by execution to select an eligible device.
 type DeviceSelector interface {
 	ListDevices(ctx context.Context, siteID uuid.UUID) ([]domain.DeviceWithRuntime, error)
 	Select(ctx context.Context, siteID, areaID uuid.UUID, jobEnvironment string, preferCarrier bool, stationCodes ...string) (domain.Device, DeviceAdapter, error)
+}
+
+// TwoEndDeviceSelector optionally extends DeviceSelector to match a device that can serve
+// both the pick (from) and place (to) endpoints of a movement without hardcoding device IDs.
+type TwoEndDeviceSelector interface {
+	SelectForEndpoints(ctx context.Context, siteID, areaID uuid.UUID, jobEnvironment string, preferCarrier bool, fromStations, toStations []string) (domain.Device, DeviceAdapter, error)
 }
 
 // DeviceStateReader returns fresh read-only observations from Gateway cache.

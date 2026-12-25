@@ -219,3 +219,29 @@ func (s *Server) handleRetryExecutionStep(c *gin.Context) {
 	}
 	response.OK(c, detail)
 }
+
+func (s *Server) handleVerifyMovement(c *gin.Context) {
+	execID := c.Param("execution_id")
+	movementID := c.Param("movement_id")
+	var in execution.VerifyMovementInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		response.Error(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	detail, err := s.execSvc.VerifyMovement(c.Request.Context(), execID, movementID, in)
+	if err != nil {
+		response.DomainError(c, err)
+		return
+	}
+	response.OK(c, detail)
+}
+
+func (s *Server) handleReconcileExecution(c *gin.Context) {
+	execID := c.Param("execution_id")
+	detail, err := s.execSvc.ReconcileExecution(c.Request.Context(), execID)
+	if err != nil {
+		response.DomainError(c, err)
+		return
+	}
+	response.OK(c, detail)
+}

@@ -407,6 +407,43 @@ func (r *ExecutionRepository) ListExecutionJobsBySite(ctx context.Context, siteI
 	return out, mapPGError(rows.Err())
 }
 
+func (r *ExecutionRepository) ListExecutionJobsByStatuses(ctx context.Context, statuses []domain.ExecutionStatus, limit int) ([]domain.ExecutionJob, error) {
+	if len(statuses) == 0 {
+		return []domain.ExecutionJob{}, nil
+	}
+	if limit <= 0 {
+		limit = 100
+	}
+	rawStatuses := make([]string, len(statuses))
+	for i, s := range statuses {
+		rawStatuses[i] = string(s)
+	}
+	rows, err := r.conn(ctx).Query(ctx,
+		`SELECT `+selectJobCols+` FROM wcs.execution_jobs WHERE status = ANY($1) ORDER BY created_at ASC LIMIT $2`,
+		rawStatuses, limit,
+	)
+	if err != nil {
+		return nil, mapPGError(err)
+	}
+	defer rows.Close()
+
+	out := make([]domain.ExecutionJob, 0)
+	for rows.Next() {
+		var job domain.ExecutionJob
+		if err := rows.Scan(
+			&job.ID, &job.SiteID, &job.ContractVersion, &job.ExternalJobID, &job.ExternalExecutionID, &job.ExecutionAttempt,
+			&job.Environment, &job.PlanningMode, &job.OperationType, &job.MapVersionID, &job.LastSequence, &job.PlanHash,
+			&job.LoadUnitCode, &job.LoadUnitType, &job.LoadAttributes, &job.ExternalPayload,
+			&job.FromLocationRef, &job.ToLocationRef, &job.WorkflowCode, &job.WorkflowVersion, &job.Priority, &job.Status,
+			&job.ErrorCode, &job.ErrorMessage, &job.CreatedAt, &job.UpdatedAt, &job.FinishedAt,
+		); err != nil {
+			return nil, mapPGError(err)
+		}
+		out = append(out, job)
+	}
+	return out, mapPGError(rows.Err())
+}
+
 func (r *ExecutionRepository) UpdateExecutionJobStatus(ctx context.Context, id uuid.UUID, status domain.ExecutionStatus, errCode, errMsg *string, finished bool) error {
 	if finished {
 		_, err := r.conn(ctx).Exec(ctx,
@@ -492,6 +529,22 @@ func (r *ExecutionRepository) UpdateMovementStatus(ctx context.Context, id uuid.
 	return mapPGError(err)
 }
 
+func (r *ExecutionRepository) TransitionMovementStatus(ctx context.Context, id uuid.UUID, fromStatus, toStatus string, assignedDeviceID *uuid.UUID, markPicked, markPlaced bool) (bool, error) {
+	const q = `
+		UPDATE wcs.execution_movements
+		SET status = $3,
+		    assigned_device_id = COALESCE($4, assigned_device_id),
+		    picked_at = CASE WHEN $5 THEN NOW() ELSE picked_at END,
+		    placed_at = CASE WHEN $6 THEN NOW() ELSE placed_at END
+		WHERE id = $1 AND status = $2
+	`
+	tag, err := r.conn(ctx).Exec(ctx, q, id, fromStatus, toStatus, assignedDeviceID, markPicked, markPlaced)
+	if err != nil {
+		return false, mapPGError(err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
 // =============================================================================
 // HARDWARE COMMANDS
 // =============================================================================
@@ -524,20 +577,21 @@ func (r *ExecutionRepository) InsertCommand(ctx context.Context, cmd domain.Comm
 }
 
 func (r *ExecutionRepository) UpdateCommandStatus(ctx context.Context, id uuid.UUID, status domain.CommandStatus, errCode, errMsg *string, respPayload []byte, markAcked, markFinished bool) error {
-	if len(respPayload) == 0 {
-		respPayload = []byte("{}")
-	}
 	const q = `
 		UPDATE wcs.commands
 		SET status = $2,
 		    error_code = COALESCE($3, error_code),
 		    error_message = COALESCE($4, error_message),
-		    response_payload = $5,
+		    response_payload = COALESCE($5::jsonb, response_payload),
 		    acked_at = CASE WHEN $6 THEN NOW() ELSE acked_at END,
 		    finished_at = CASE WHEN $7 THEN NOW() ELSE finished_at END
 		WHERE id = $1
 	`
-	_, err := r.conn(ctx).Exec(ctx, q, id, string(status), errCode, errMsg, respPayload, markAcked, markFinished)
+	var respArg any
+	if len(respPayload) > 0 {
+		respArg = respPayload
+	}
+	_, err := r.conn(ctx).Exec(ctx, q, id, string(status), errCode, errMsg, respArg, markAcked, markFinished)
 	return mapPGError(err)
 }
 

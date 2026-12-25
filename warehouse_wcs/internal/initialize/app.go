@@ -137,6 +137,14 @@ func (a *App) Run(ctx context.Context) error {
 		go a.LeaseManager.Mirror(ctx, a.StateCache)
 		defer a.StateCache.Close()
 	}
+	if a.ExecService != nil {
+		if recovered, err := a.ExecService.RecoverInterruptedExecutions(ctx); err != nil {
+			a.Log.Warn("startup execution recovery failed", zap.Error(err))
+		} else if recovered > 0 {
+			a.Log.Info("recovered interrupted executions on startup", zap.Int("count", recovered))
+		}
+		go a.ExecService.StartRecoveryWorker(ctx, 2*time.Second)
+	}
 	errCh := make(chan error, 1)
 	go func() {
 		a.Log.Info("HTTP API listening",

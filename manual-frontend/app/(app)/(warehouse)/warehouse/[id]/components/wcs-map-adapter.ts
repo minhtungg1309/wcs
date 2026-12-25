@@ -1,6 +1,7 @@
 import type {
   WcsBindingType,
   WcsEdge,
+  WcsLayoutAccessPointInput,
   WcsLayoutBindingInput,
   WcsLayoutEdgeInput,
   WcsLayoutNodeInput,
@@ -38,20 +39,18 @@ export interface WcsCellBindingMeta {
   depth_index: number;
   max_weight_kg?: number | null;
   device_address?: Record<string, any> | null;
-  extra_access_points?: Array<{
-    access_node_code?: string;
-    station_code?: string;
-    operation?: string;
-    approach_dir?: number;
-    priority?: number;
-    is_enabled?: boolean;
-  }>;
+  primary_access_point?: WcsLayoutAccessPointInput | null;
+  extra_access_points?: WcsLayoutAccessPointInput[];
 }
 
 export interface WcsCellMeta {
   point_type: string;
   heading_deg: number;
   is_enabled: boolean;
+  required_capabilities?: string[];
+  attributes?: Record<string, any> | null;
+  physical_coord?: { x: number; y: number; z: number } | null;
+  origin_cell?: { r: number; c: number } | null;
   station?: WcsCellStationMeta | null;
   binding?: WcsCellBindingMeta | null;
 }
@@ -198,12 +197,37 @@ export function buildSubMapCanvasNodes(
   const subMapStations = snapshot.stations.filter((s) => s.sub_map_id === subMap.id);
 
   const nodeCoordById = new Map<string, { r: number; c: number; node: WcsNode }>();
+  const occupiedCoords = new Set<string>();
   let maxR = rows - 1;
   let maxC = cols - 1;
 
+  const findFreeCanvasCell = (baseR: number, baseC: number): { r: number; c: number } => {
+    const startKey = `${baseR},${baseC}`;
+    if (!occupiedCoords.has(startKey)) {
+      return { r: baseR, c: baseC };
+    }
+    for (let radius = 1; radius <= 64; radius++) {
+      for (let dr = -radius; dr <= radius; dr++) {
+        for (let dc = -radius; dc <= radius; dc++) {
+          if (Math.abs(dr) !== radius && Math.abs(dc) !== radius) continue;
+          const nr = baseR + dr;
+          const nc = baseC + dc;
+          if (nr < 0 || nc < 0) continue;
+          const key = `${nr},${nc}`;
+          if (!occupiedCoords.has(key)) {
+            return { r: nr, c: nc };
+          }
+        }
+      }
+    }
+    return { r: baseR, c: baseC };
+  };
+
   for (const n of subMapNodes) {
-    const c = Math.max(0, Math.round((n.x - originX) / cellMM));
-    const r = Math.max(0, Math.round((n.y - originY) / cellMM));
+    const rawC = Math.max(0, Math.round((n.x - originX) / cellMM));
+    const rawR = Math.max(0, Math.round((n.y - originY) / cellMM));
+    const { r, c } = findFreeCanvasCell(rawR, rawC);
+    occupiedCoords.add(`${r},${c}`);
     if (r > maxR) maxR = r;
     if (c > maxC) maxC = c;
     nodeCoordById.set(n.id, { r, c, node: n });
@@ -249,6 +273,7 @@ export function buildSubMapCanvasNodes(
     {
       binding: WcsLocationBinding;
       stationCode?: string;
+      primaryAccessPoint?: WcsLayoutAccessPointInput;
       extraAccessPoints?: WcsCellBindingMeta['extra_access_points'];
     }
   >();
@@ -263,23 +288,29 @@ export function buildSubMapCanvasNodes(
       (primary.station_id ? stationById.get(primary.station_id)?.node_id : undefined);
     if (!primaryNodeId) continue;
 
+    const toAccessPointInput = (ap: (typeof sorted)[number]): WcsLayoutAccessPointInput => ({
+      access_node_code: ap.access_node_id
+        ? nodeCoordById.get(ap.access_node_id)?.node.code
+        : undefined,
+      station_code: ap.station_id ? stationById.get(ap.station_id)?.code : undefined,
+      operation: ap.operation,
+      approach_dir: ap.approach_dir,
+      ...(ap.device_class != null ? { device_class: ap.device_class } : {}),
+      ...(ap.required_capabilities?.length
+        ? { required_capabilities: [...ap.required_capabilities] }
+        : {}),
+      priority: ap.priority,
+      is_enabled: ap.is_enabled,
+    });
+
+    const primaryAccessPoint = toAccessPointInput(primary);
     const extraAccessPoints =
-      sorted.length > 1
-        ? sorted.slice(1).map((ap) => ({
-            access_node_code: ap.access_node_id
-              ? nodeCoordById.get(ap.access_node_id)?.node.code
-              : undefined,
-            station_code: ap.station_id ? stationById.get(ap.station_id)?.code : undefined,
-            operation: ap.operation,
-            approach_dir: ap.approach_dir,
-            priority: ap.priority,
-            is_enabled: ap.is_enabled,
-          }))
-        : undefined;
+      sorted.length > 1 ? sorted.slice(1).map(toAccessPointInput) : undefined;
 
     bindingByNodeId.set(primaryNodeId, {
       binding,
       stationCode: primaryStCode,
+      primaryAccessPoint,
       extraAccessPoints,
     });
   }
@@ -321,6 +352,12 @@ export function buildSubMapCanvasNodes(
         point_type: n.point_type,
         heading_deg: n.heading_deg,
         is_enabled: n.is_enabled,
+        ...(n.required_capabilities?.length
+          ? { required_capabilities: [...n.required_capabilities] }
+          : {}),
+        ...(n.attributes ? { attributes: { ...n.attributes } } : {}),
+        physical_coord: { x: n.x, y: n.y, z: n.z },
+        origin_cell: { r: pos.r, c: pos.c },
         station: st
           ? {
               code: st.code,
@@ -342,6 +379,9 @@ export function buildSubMapCanvasNodes(
               depth_index: bInfo.binding.depth_index,
               max_weight_kg: bInfo.binding.max_weight_kg,
               device_address: bInfo.binding.device_address,
+              ...(bInfo.primaryAccessPoint
+                ? { primary_access_point: bInfo.primaryAccessPoint }
+                : {}),
               ...(bInfo.extraAccessPoints?.length
                 ? { extra_access_points: bInfo.extraAccessPoints }
                 : {}),
@@ -388,16 +428,48 @@ export function serializeSubMapLayout(
     coordToCode.set(coord, code);
     entries.push({ r, c, code, cfg });
 
-    const nodeAttrs: Record<string, any> = {};
+    const nodeAttrs: Record<string, any> = {
+      ...(cfg.wcs?.attributes || {}),
+    };
     if (cfg.areaType) nodeAttrs.area_type = cfg.areaType;
+
+    const originCell = cfg.wcs?.origin_cell;
+    const movedOnCanvas =
+      originCell != null && (originCell.r !== r || originCell.c !== c);
+    const phys =
+      cfg.wcs?.physical_coord ??
+      (typeof cfg.x === 'number' && typeof cfg.y === 'number'
+        ? { x: cfg.x, y: cfg.y, z: typeof cfg.z === 'number' ? cfg.z : zMM }
+        : null);
+
+    let outX = originX + c * cellMM;
+    let outY = originY + r * cellMM;
+    let outZ = zMM;
+
+    if (phys != null) {
+      if (!movedOnCanvas) {
+        outX = phys.x;
+        outY = phys.y;
+        outZ = phys.z;
+      } else if (subMap.coordinate_system === 'CONTINUOUS_MM' && originCell != null) {
+        outX = phys.x + (c - originCell.c) * cellMM;
+        outY = phys.y + (r - originCell.r) * cellMM;
+        outZ = phys.z;
+      } else {
+        outZ = phys.z;
+      }
+    }
 
     nodes.push({
       code,
-      x: originX + c * cellMM,
-      y: originY + r * cellMM,
-      z: zMM,
+      x: outX,
+      y: outY,
+      z: outZ,
       heading_deg: cfg.wcs?.heading_deg ?? 0,
       point_type: pointType,
+      ...(cfg.wcs?.required_capabilities?.length
+        ? { required_capabilities: cfg.wcs.required_capabilities }
+        : {}),
       ...(Object.keys(nodeAttrs).length > 0 ? { attributes: nodeAttrs } : {}),
       is_enabled: cfg.wcs?.is_enabled ?? true,
     });
@@ -502,6 +574,20 @@ export function serializeSubMapLayout(
     const extraAps = (b.extra_access_points || []).filter(
       (ap) => (ap.access_node_code && currentCodeSet.has(ap.access_node_code)) || (ap.station_code && stationCodeSet.has(ap.station_code)),
     );
+    const primaryMeta = b.primary_access_point;
+    const primaryAp: WcsLayoutAccessPointInput = {
+      access_node_code: code,
+      ...(stationCode ? { station_code: stationCode } : {}),
+      operation: primaryMeta?.operation || 'BOTH',
+      ...(primaryMeta?.approach_dir != null ? { approach_dir: primaryMeta.approach_dir } : {}),
+      ...(primaryMeta?.device_class != null ? { device_class: primaryMeta.device_class } : {}),
+      ...(primaryMeta?.required_capabilities?.length
+        ? { required_capabilities: primaryMeta.required_capabilities }
+        : {}),
+      priority: primaryMeta?.priority ?? 1,
+      ...(primaryMeta?.is_enabled != null ? { is_enabled: primaryMeta.is_enabled } : {}),
+    };
+    const shouldEmitAccessPoints = primaryMeta != null || extraAps.length > 0;
     bindings.push({
       location_code: b.location_code.trim(),
       ...(b.area_id ? { area_id: b.area_id } : {}),
@@ -510,17 +596,9 @@ export function serializeSubMapLayout(
       physical_slot_ref: (b.physical_slot_ref || b.location_code).trim(),
       access_node_code: code,
       ...(stationCode ? { station_code: stationCode } : {}),
-      ...(extraAps.length > 0
+      ...(shouldEmitAccessPoints
         ? {
-            access_points: [
-              {
-                access_node_code: code,
-                ...(stationCode ? { station_code: stationCode } : {}),
-                operation: 'BOTH',
-                priority: 1,
-              },
-              ...extraAps,
-            ],
+            access_points: [primaryAp, ...extraAps],
           }
         : {}),
       ...(b.lane_code ? { lane_code: b.lane_code } : {}),

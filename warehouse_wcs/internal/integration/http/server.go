@@ -114,6 +114,8 @@ func (s *Server) Routes() http.Handler {
 		v1.GET("/executions/:execution_id", s.handleGetExecution)
 		v1.GET("/executions/:execution_id/events", s.handleListExecutionEvents)
 		v1.POST("/executions/:execution_id/cancel", s.handleCancelExecution)
+		v1.POST("/executions/:execution_id/reconcile", s.handleReconcileExecution)
+		v1.POST("/executions/:execution_id/movements/:movement_id/verify", s.handleVerifyMovement)
 		v1.POST("/executions/:execution_id/steps/:step_id/retry", s.handleRetryExecutionStep)
 
 		// Workflows & Workflow Steps

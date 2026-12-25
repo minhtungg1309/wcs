@@ -305,6 +305,71 @@ func deviceServesAnyStation(dev domain.Device, stationSet map[string]struct{}) b
 	return false
 }
 
+func (s *Service) SelectForEndpoints(ctx context.Context, siteID, areaID uuid.UUID, jobEnv string, preferCarrier bool, fromStations, toStations []string) (domain.Device, ports.DeviceAdapter, error) {
+	if len(fromStations) == 0 || len(toStations) == 0 {
+		merged := append(append([]string(nil), fromStations...), toStations...)
+		return s.Select(ctx, siteID, areaID, jobEnv, preferCarrier, merged...)
+	}
+
+	expectedMode := "REAL"
+	if jobEnv == "SIMULATION" {
+		expectedMode = "SIM"
+	}
+	desiredClass := domain.DeviceClassLifter
+	if preferCarrier {
+		desiredClass = domain.DeviceClassCarrier
+	}
+
+	devs, err := s.execRepo.ListDevicesBySite(ctx, siteID)
+	if err != nil {
+		return domain.Device{}, nil, err
+	}
+
+	fromSet := make(map[string]struct{}, len(fromStations))
+	for _, c := range fromStations {
+		if c = strings.TrimSpace(c); c != "" {
+			fromSet[c] = struct{}{}
+		}
+	}
+	toSet := make(map[string]struct{}, len(toStations))
+	for _, c := range toStations {
+		if c = strings.TrimSpace(c); c != "" {
+			toSet[c] = struct{}{}
+		}
+	}
+
+	// Pass 1: Match device of desiredClass serving BOTH pick and place endpoints.
+	// Pass 2: Match any device class explicitly configured to serve BOTH endpoints (e.g. mixed shuttle/AMR handoff).
+	for _, matchClass := range []bool{true, false} {
+		var matchedAny bool
+		for _, entry := range devs {
+			dev := entry.Device
+			if dev.Mode != expectedMode {
+				continue
+			}
+			if matchClass && dev.DeviceClass != desiredClass {
+				continue
+			}
+			if !deviceServesAnyStation(dev, fromSet) || !deviceServesAnyStation(dev, toSet) {
+				continue
+			}
+			matchedAny = true
+			if !dev.IsEnabled {
+				continue
+			}
+			if adapter, err := s.adapters.Resolve(dev, jobEnv); err == nil {
+				return dev, adapter, nil
+			}
+		}
+		if matchedAny {
+			return domain.Device{}, nil, fmt.Errorf("no enabled device/adapter serving both from=%v and to=%v", fromStations, toStations)
+		}
+	}
+
+	// Fallback to legacy single-list selection (e.g. devices without per-station config)
+	return s.Select(ctx, siteID, areaID, jobEnv, preferCarrier, fromStations...)
+}
+
 func (s *Service) Select(ctx context.Context, siteID, areaID uuid.UUID, jobEnv string, preferCarrier bool, stationCodes ...string) (domain.Device, ports.DeviceAdapter, error) {
 	expectedMode := "REAL"
 	if jobEnv == "SIMULATION" {

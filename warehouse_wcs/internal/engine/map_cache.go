@@ -2,6 +2,9 @@ package engine
 
 import (
 	"context"
+	"fmt"
+	"sort"
+	"strings"
 	"sync"
 
 	"github.com/google/uuid"
@@ -10,22 +13,39 @@ import (
 	"warehouse_wcs/internal/mapspace"
 )
 
+// SubMapNodeKey uniquely identifies a node code within a specific sub_map.
+type SubMapNodeKey struct {
+	SubMapID uuid.UUID
+	Code     string
+}
+
+// AccessPointQuery specifies filtering criteria when selecting an access point for a binding.
+type AccessPointQuery struct {
+	Operation           string
+	DeviceClass         string
+	DeviceCapabilities  []string
+	EnforceCapabilities bool
+}
+
 // CachedMap holds pre-indexed spatial graph & binding lookups in RAM
 // so pathfinding and dispatch require zero DB I/O on the hot path.
 type CachedMap struct {
-	Snapshot         mapspace.MapSnapshot
-	NodeByID         map[uuid.UUID]domain.Node
-	NodeByCode       map[string]domain.Node
-	OutEdges         map[uuid.UUID][]domain.Edge
-	UndirectedEdges  map[uuid.UUID][]uuid.UUID
-	SubMapByID       map[uuid.UUID]domain.SubMap
-	SubMapsByFloor   map[int][]domain.SubMap
-	StationByID      map[uuid.UUID]domain.Station
-	StationByNodeID  map[uuid.UUID]domain.Station
-	StationLinks     map[uuid.UUID][]uuid.UUID
-	BindingByID      map[uuid.UUID]domain.LocationBinding
-	APByBinding      map[uuid.UUID]domain.BindingAccessPoint
-	TrafficZones     []domain.TrafficZone
+	Snapshot              mapspace.MapSnapshot
+	AreaByID              map[uuid.UUID]domain.OperationalArea
+	NodeByID              map[uuid.UUID]domain.Node
+	NodeBySubMapCode      map[SubMapNodeKey]domain.Node
+	NodesByCode           map[string][]domain.Node
+	OutEdges              map[uuid.UUID][]domain.Edge
+	InEdges               map[uuid.UUID][]domain.Edge
+	SubMapByID            map[uuid.UUID]domain.SubMap
+	SubMapsByFloor        map[int][]domain.SubMap
+	StationByID           map[uuid.UUID]domain.Station
+	StationByNodeID       map[uuid.UUID]domain.Station
+	StationOutLinks       map[uuid.UUID][]uuid.UUID
+	StationInLinks        map[uuid.UUID][]uuid.UUID
+	BindingByID           map[uuid.UUID]domain.LocationBinding
+	AccessPointsByBinding map[uuid.UUID][]domain.BindingAccessPoint
+	TrafficZones          []domain.TrafficZone
 }
 
 type MapCache struct {
@@ -72,19 +92,25 @@ func (c *MapCache) Invalidate(versionID uuid.UUID) {
 
 func BuildCachedMap(snap mapspace.MapSnapshot) *CachedMap {
 	cm := &CachedMap{
-		Snapshot:        snap,
-		NodeByID:        make(map[uuid.UUID]domain.Node, len(snap.Nodes)),
-		NodeByCode:      make(map[string]domain.Node, len(snap.Nodes)),
-		OutEdges:        make(map[uuid.UUID][]domain.Edge, len(snap.Nodes)),
-		UndirectedEdges: make(map[uuid.UUID][]uuid.UUID, len(snap.Nodes)),
-		SubMapByID:      make(map[uuid.UUID]domain.SubMap, len(snap.SubMaps)),
-		SubMapsByFloor:  make(map[int][]domain.SubMap),
-		StationByID:     make(map[uuid.UUID]domain.Station, len(snap.Stations)),
-		StationByNodeID: make(map[uuid.UUID]domain.Station, len(snap.Stations)),
-		StationLinks:    make(map[uuid.UUID][]uuid.UUID, len(snap.TopologyLinks)),
-		BindingByID:     make(map[uuid.UUID]domain.LocationBinding, len(snap.Bindings)),
-		APByBinding:     make(map[uuid.UUID]domain.BindingAccessPoint, len(snap.AccessPoints)),
-		TrafficZones:    snap.TrafficZones,
+		Snapshot:              snap,
+		AreaByID:              make(map[uuid.UUID]domain.OperationalArea, len(snap.Areas)),
+		NodeByID:              make(map[uuid.UUID]domain.Node, len(snap.Nodes)),
+		NodeBySubMapCode:      make(map[SubMapNodeKey]domain.Node, len(snap.Nodes)),
+		NodesByCode:           make(map[string][]domain.Node, len(snap.Nodes)),
+		OutEdges:              make(map[uuid.UUID][]domain.Edge, len(snap.Nodes)),
+		InEdges:               make(map[uuid.UUID][]domain.Edge, len(snap.Nodes)),
+		SubMapByID:            make(map[uuid.UUID]domain.SubMap, len(snap.SubMaps)),
+		SubMapsByFloor:        make(map[int][]domain.SubMap),
+		StationByID:           make(map[uuid.UUID]domain.Station, len(snap.Stations)),
+		StationByNodeID:       make(map[uuid.UUID]domain.Station, len(snap.Stations)),
+		StationOutLinks:       make(map[uuid.UUID][]uuid.UUID, len(snap.TopologyLinks)),
+		StationInLinks:        make(map[uuid.UUID][]uuid.UUID, len(snap.TopologyLinks)),
+		BindingByID:           make(map[uuid.UUID]domain.LocationBinding, len(snap.Bindings)),
+		AccessPointsByBinding: make(map[uuid.UUID][]domain.BindingAccessPoint, len(snap.Bindings)),
+		TrafficZones:          snap.TrafficZones,
+	}
+	for _, a := range snap.Areas {
+		cm.AreaByID[a.ID] = a
 	}
 	for _, sm := range snap.SubMaps {
 		cm.SubMapByID[sm.ID] = sm
@@ -92,15 +118,29 @@ func BuildCachedMap(snap mapspace.MapSnapshot) *CachedMap {
 	}
 	for _, n := range snap.Nodes {
 		cm.NodeByID[n.ID] = n
-		cm.NodeByCode[n.Code] = n
+		cm.NodeBySubMapCode[SubMapNodeKey{SubMapID: n.SubMapID, Code: n.Code}] = n
+		cm.NodesByCode[n.Code] = append(cm.NodesByCode[n.Code], n)
+	}
+	for code, nodes := range cm.NodesByCode {
+		sort.Slice(nodes, func(i, j int) bool {
+			smI := cm.SubMapByID[nodes[i].SubMapID]
+			smJ := cm.SubMapByID[nodes[j].SubMapID]
+			if smI.FloorNo != smJ.FloorNo {
+				return smI.FloorNo < smJ.FloorNo
+			}
+			if smI.Code != smJ.Code {
+				return smI.Code < smJ.Code
+			}
+			return nodes[i].ID.String() < nodes[j].ID.String()
+		})
+		cm.NodesByCode[code] = nodes
 	}
 	for _, e := range snap.Edges {
 		if !e.IsEnabled {
 			continue
 		}
 		cm.OutEdges[e.FromNodeID] = append(cm.OutEdges[e.FromNodeID], e)
-		cm.UndirectedEdges[e.FromNodeID] = append(cm.UndirectedEdges[e.FromNodeID], e.ToNodeID)
-		cm.UndirectedEdges[e.ToNodeID] = append(cm.UndirectedEdges[e.ToNodeID], e.FromNodeID)
+		cm.InEdges[e.ToNodeID] = append(cm.InEdges[e.ToNodeID], e)
 	}
 	for _, st := range snap.Stations {
 		cm.StationByID[st.ID] = st
@@ -112,30 +152,224 @@ func BuildCachedMap(snap mapspace.MapSnapshot) *CachedMap {
 		if !tl.IsEnabled {
 			continue
 		}
-		cm.StationLinks[tl.FromStationID] = append(cm.StationLinks[tl.FromStationID], tl.ToStationID)
-		cm.StationLinks[tl.ToStationID] = append(cm.StationLinks[tl.ToStationID], tl.FromStationID)
+		cm.StationOutLinks[tl.FromStationID] = append(cm.StationOutLinks[tl.FromStationID], tl.ToStationID)
+		cm.StationInLinks[tl.ToStationID] = append(cm.StationInLinks[tl.ToStationID], tl.FromStationID)
+		if tl.Bidirectional {
+			cm.StationOutLinks[tl.ToStationID] = append(cm.StationOutLinks[tl.ToStationID], tl.FromStationID)
+			cm.StationInLinks[tl.FromStationID] = append(cm.StationInLinks[tl.FromStationID], tl.ToStationID)
+		}
 	}
 	for _, b := range snap.Bindings {
 		cm.BindingByID[b.ID] = b
 	}
 	for _, ap := range snap.AccessPoints {
-		if _, exists := cm.APByBinding[ap.BindingID]; !exists {
-			cm.APByBinding[ap.BindingID] = ap
-		}
+		cm.AccessPointsByBinding[ap.BindingID] = append(cm.AccessPointsByBinding[ap.BindingID], ap)
+	}
+	for bindingID, aps := range cm.AccessPointsByBinding {
+		sort.Slice(aps, func(i, j int) bool {
+			if aps[i].Priority != aps[j].Priority {
+				return aps[i].Priority < aps[j].Priority
+			}
+			return aps[i].ID.String() < aps[j].ID.String()
+		})
+		cm.AccessPointsByBinding[bindingID] = aps
 	}
 	return cm
 }
 
-// ResolveServedStationCodes returns the station codes serving a location binding:
-// 1. Direct station on the binding's access point + any stations connected via topology_links (e.g. an entire vertical elevator shaft L01..L06).
-// 2. If the access point is a non-elevator station (e.g. BUFFER/HANDOFF on L01) or node-only, BFS along floor edges to the nearest ELEVATOR_PORT and include its shaft stations.
+// FindNode looks up a node by sub_map ID and node code.
+func (cm *CachedMap) FindNode(subMapID uuid.UUID, code string) (domain.Node, bool) {
+	if cm == nil {
+		return domain.Node{}, false
+	}
+	n, ok := cm.NodeBySubMapCode[SubMapNodeKey{SubMapID: subMapID, Code: code}]
+	return n, ok
+}
+
+// SelectAccessPoint filters a binding's access points by enabled state, operation,
+// device class, and required capabilities, then selects the highest-priority
+// candidate with deterministic tie-breaking (Priority ASC, ID ASC).
+func (cm *CachedMap) SelectAccessPoint(bindingID uuid.UUID, q AccessPointQuery) (domain.BindingAccessPoint, error) {
+	if cm == nil {
+		return domain.BindingAccessPoint{}, fmt.Errorf("cached map is nil")
+	}
+	aps := cm.AccessPointsByBinding[bindingID]
+	if len(aps) == 0 {
+		return domain.BindingAccessPoint{}, fmt.Errorf("no access points configured for binding %s", bindingID)
+	}
+
+	wantOp := strings.ToUpper(strings.TrimSpace(q.Operation))
+	wantClass := strings.ToUpper(strings.TrimSpace(q.DeviceClass))
+	capSet := make(map[string]struct{}, len(q.DeviceCapabilities))
+	for _, c := range q.DeviceCapabilities {
+		norm := strings.ToUpper(strings.TrimSpace(c))
+		if norm != "" {
+			capSet[norm] = struct{}{}
+		}
+	}
+	checkCaps := q.EnforceCapabilities || len(capSet) > 0
+
+	var (
+		disabledCount   int
+		opMismatch      int
+		classMismatch   int
+		capMismatch     int
+		missingCapsSeen []string
+	)
+
+	for _, ap := range aps {
+		if !ap.IsEnabled {
+			disabledCount++
+			continue
+		}
+		apOp := strings.ToUpper(strings.TrimSpace(ap.Operation))
+		if apOp == "" {
+			apOp = "BOTH"
+		}
+		if wantOp != "" && wantOp != "BOTH" && apOp != "BOTH" && apOp != wantOp {
+			opMismatch++
+			continue
+		}
+		if wantClass != "" && ap.DeviceClass != nil {
+			apClass := strings.ToUpper(strings.TrimSpace(*ap.DeviceClass))
+			if apClass != "" && apClass != wantClass {
+				classMismatch++
+				continue
+			}
+		}
+		if checkCaps && len(ap.RequiredCapabilities) > 0 {
+			missing := false
+			for _, req := range ap.RequiredCapabilities {
+				normReq := strings.ToUpper(strings.TrimSpace(req))
+				if normReq == "" {
+					continue
+				}
+				if _, ok := capSet[normReq]; !ok {
+					missing = true
+					missingCapsSeen = append(missingCapsSeen, req)
+				}
+			}
+			if missing {
+				capMismatch++
+				continue
+			}
+		}
+		return ap, nil
+	}
+
+	reasons := make([]string, 0, 4)
+	if disabledCount > 0 {
+		reasons = append(reasons, fmt.Sprintf("%d disabled", disabledCount))
+	}
+	if opMismatch > 0 {
+		reasons = append(reasons, fmt.Sprintf("%d operation mismatch (want %s)", opMismatch, wantOp))
+	}
+	if classMismatch > 0 {
+		reasons = append(reasons, fmt.Sprintf("%d device_class mismatch (want %s)", classMismatch, wantClass))
+	}
+	if capMismatch > 0 {
+		reasons = append(reasons, fmt.Sprintf("%d missing capabilities %v", capMismatch, missingCapsSeen))
+	}
+	return domain.BindingAccessPoint{}, fmt.Errorf("no eligible access point for binding %s (%s)", bindingID, strings.Join(reasons, "; "))
+}
+
+// shouldSearchElevatorPort checks whether the binding's operational area strategy
+// uses elevator-port graph traversal.
+func (cm *CachedMap) shouldSearchElevatorPort(bindingID uuid.UUID) bool {
+	b, ok := cm.BindingByID[bindingID]
+	if !ok {
+		return true
+	}
+	area, hasArea := cm.AreaByID[b.AreaID]
+	if !hasArea {
+		// Backward compatibility when AreaByID is not populated in legacy snapshots.
+		return true
+	}
+	if area.DispatchOwner == domain.DispatchOwnerVendor {
+		return false
+	}
+	if area.WorkflowStrategy != nil {
+		strat := strings.ToUpper(strings.TrimSpace(*area.WorkflowStrategy))
+		if strings.Contains(strat, "VENDOR") || strings.Contains(strat, "AMR_STATION") {
+			return false
+		}
+		if strings.Contains(strat, "ELEVATOR") || strings.Contains(strat, "LIFTER") || strings.Contains(strat, "SHUTTLE") {
+			return true
+		}
+	}
+	switch area.AreaType {
+	case domain.AreaTypeFreeSpace, domain.AreaTypeConveyorNetwork:
+		return false
+	default:
+		return true
+	}
+}
+
+// ResolveServedStationCodes returns the station codes serving a location binding
+// without restricting by operation direction (backward-compatible default).
 func (cm *CachedMap) ResolveServedStationCodes(bindingID uuid.UUID) []string {
+	return cm.ResolveServedStationCodesForOperation(bindingID, AccessPointQuery{})
+}
+
+// ResolveServedStationCodesForOperation returns the station codes serving a location binding
+// for the requested operation direction and device criteria:
+// 1. Direct station on the selected access point + stations reachable via directional topology_links.
+// 2. If the area strategy uses elevators and the access point is not itself an ELEVATOR_PORT,
+//    BFS along directional floor edges (OutEdges for PICK, InEdges for PLACE, both when unspecified)
+//    to the nearest ELEVATOR_PORT and include its reachable shaft stations.
+func (cm *CachedMap) ResolveServedStationCodesForOperation(bindingID uuid.UUID, q AccessPointQuery) []string {
 	if cm == nil {
 		return nil
 	}
-	ap, ok := cm.APByBinding[bindingID]
-	if !ok {
+	ap, err := cm.SelectAccessPoint(bindingID, q)
+	if err != nil {
 		return nil
+	}
+
+	op := strings.ToUpper(strings.TrimSpace(q.Operation))
+	nextStationIDs := func(stID uuid.UUID) []uuid.UUID {
+		switch op {
+		case "PICK":
+			return cm.StationOutLinks[stID]
+		case "PLACE":
+			return cm.StationInLinks[stID]
+		default:
+			out := cm.StationOutLinks[stID]
+			in := cm.StationInLinks[stID]
+			merged := make([]uuid.UUID, 0, len(out)+len(in))
+			merged = append(merged, out...)
+			merged = append(merged, in...)
+			return merged
+		}
+	}
+	nextNodeIDs := func(nodeID uuid.UUID) []uuid.UUID {
+		switch op {
+		case "PICK":
+			edges := cm.OutEdges[nodeID]
+			res := make([]uuid.UUID, 0, len(edges))
+			for _, e := range edges {
+				res = append(res, e.ToNodeID)
+			}
+			return res
+		case "PLACE":
+			edges := cm.InEdges[nodeID]
+			res := make([]uuid.UUID, 0, len(edges))
+			for _, e := range edges {
+				res = append(res, e.FromNodeID)
+			}
+			return res
+		default:
+			out := cm.OutEdges[nodeID]
+			in := cm.InEdges[nodeID]
+			res := make([]uuid.UUID, 0, len(out)+len(in))
+			for _, e := range out {
+				res = append(res, e.ToNodeID)
+			}
+			for _, e := range in {
+				res = append(res, e.FromNodeID)
+			}
+			return res
+		}
 	}
 
 	seenCode := make(map[string]struct{})
@@ -159,7 +393,7 @@ func (cm *CachedMap) ResolveServedStationCodes(bindingID uuid.UUID) []string {
 			if st, exists := cm.StationByID[cur]; exists {
 				addCode(st.Code)
 			}
-			for _, nxt := range cm.StationLinks[cur] {
+			for _, nxt := range nextStationIDs(cur) {
 				if !visited[nxt] {
 					visited[nxt] = true
 					queue = append(queue, nxt)
@@ -178,7 +412,7 @@ func (cm *CachedMap) ResolveServedStationCodes(bindingID uuid.UUID) []string {
 		}
 	}
 
-	if !hasElevatorStation && ap.AccessNodeID != nil {
+	if !hasElevatorStation && ap.AccessNodeID != nil && cm.shouldSearchElevatorPort(bindingID) {
 		visited := map[uuid.UUID]bool{*ap.AccessNodeID: true}
 		queue := []uuid.UUID{*ap.AccessNodeID}
 		for len(queue) > 0 {
@@ -188,7 +422,7 @@ func (cm *CachedMap) ResolveServedStationCodes(bindingID uuid.UUID) []string {
 				expandStationShaft(st.ID)
 				break
 			}
-			for _, nxt := range cm.UndirectedEdges[cur] {
+			for _, nxt := range nextNodeIDs(cur) {
 				if !visited[nxt] {
 					visited[nxt] = true
 					queue = append(queue, nxt)
@@ -226,6 +460,8 @@ func (cm *CachedMap) ResolveSubMapForFloor(floorNo int, preferredAreaID *uuid.UU
 }
 
 // BlockedNodeIDs returns node IDs that are currently blocked by NO_ENTRY or locked TrafficZones.
+// - SubMap-scoped TrafficZones (SubMapID != nil) only block matching node codes on that SubMap.
+// - Version-scoped TrafficZones (SubMapID == nil) deterministically block all matching node codes across all SubMaps.
 func (cm *CachedMap) BlockedNodeIDs() map[uuid.UUID]bool {
 	blocked := make(map[uuid.UUID]bool)
 	if cm == nil {
@@ -236,10 +472,14 @@ func (cm *CachedMap) BlockedNodeIDs() map[uuid.UUID]bool {
 			continue
 		}
 		for _, code := range tz.NodeCodes {
-			if n, ok := cm.NodeByCode[code]; ok {
-				if tz.SubMapID == nil || *tz.SubMapID == n.SubMapID {
+			if tz.SubMapID != nil {
+				if n, ok := cm.NodeBySubMapCode[SubMapNodeKey{SubMapID: *tz.SubMapID, Code: code}]; ok {
 					blocked[n.ID] = true
 				}
+				continue
+			}
+			for _, n := range cm.NodesByCode[code] {
+				blocked[n.ID] = true
 			}
 		}
 	}

@@ -786,3 +786,101 @@ func TestSyncLocationCatalog_DoesNotMutatePublishedVersion_AndExportFallsBackToC
 		t.Fatalf("expected ExportMapForWMS to resolve external_location_id via catalog, got %+v", exported.Locations)
 	}
 }
+
+func TestSaveSubMapLayout_ContinuousMM_PreservesExactCoordsAndMultiAccessPoints(t *testing.T) {
+	ctx := context.Background()
+	repo := newMemMapRepo()
+	svc := NewService(repo, fakeTxManager{})
+
+	site, err := svc.UpsertSite(ctx, UpsertSiteInput{SiteCode: "SITE-AMR", Name: "AMR Continuous Site"})
+	if err != nil {
+		t.Fatalf("upsert site failed: %v", err)
+	}
+	area, err := svc.UpsertOperationalArea(ctx, site.ID, UpsertAreaInput{
+		Code: "AMR-ZONE-1", Name: "AMR Zone 1", AreaType: domain.AreaTypeFreeSpace, DispatchOwner: domain.DispatchOwnerVendor,
+	})
+	if err != nil {
+		t.Fatalf("upsert area failed: %v", err)
+	}
+	mv, err := svc.CreateDraftMapVersion(ctx, site.ID)
+	if err != nil {
+		t.Fatalf("create version failed: %v", err)
+	}
+	sm, err := svc.UpsertSubMap(ctx, mv.ID, UpsertSubMapInput{
+		AreaID:           &area.ID,
+		Code:             "AMR-F1",
+		FloorNo:          1,
+		CoordinateSystem: domain.CoordContinuousMM,
+		WidthMM:          20000,
+		HeightMM:         15000,
+	})
+	if err != nil {
+		t.Fatalf("upsert submap failed: %v", err)
+	}
+
+	carrierClass := "CARRIER"
+	initialLayout := SaveSubMapLayoutInput{
+		Nodes: []LayoutNodeInput{
+			{Code: "N-A01-FRONT", X: 1350, Y: 2475, Z: 320, HeadingDeg: 90, PointType: "HANDOFF"},
+			{Code: "N-A01-BACK", X: 1580, Y: 2510, Z: 320, HeadingDeg: 270, PointType: "HANDOFF"},
+		},
+		Stations: []LayoutStationInput{
+			{Code: "ST-A01-PICK", AreaID: &area.ID, NodeCode: "N-A01-FRONT", StationType: "WORKSTATION"},
+			{Code: "ST-A01-PLACE", AreaID: &area.ID, NodeCode: "N-A01-BACK", StationType: "WORKSTATION"},
+		},
+		Bindings: []LayoutBindingInput{
+			{
+				LocationCode:    "A01",
+				AreaID:          &area.ID,
+				LocationType:    domain.LocationTypeStorage,
+				BindingType:     domain.BindingStation,
+				PhysicalSlotRef: "AMR:A01",
+				AccessPoints: []LayoutAccessPointInput{
+					{AccessNodeCode: "N-A01-FRONT", StationCode: "ST-A01-PICK", Operation: "PICK", ApproachDir: 90, DeviceClass: &carrierClass, Priority: 1},
+					{AccessNodeCode: "N-A01-BACK", StationCode: "ST-A01-PLACE", Operation: "PLACE", ApproachDir: 270, DeviceClass: &carrierClass, Priority: 2},
+				},
+			},
+		},
+	}
+	if err := svc.SaveSubMapLayout(ctx, sm.ID, initialLayout); err != nil {
+		t.Fatalf("initial SaveSubMapLayout failed: %v", err)
+	}
+
+	// Rename station ST-A01-PICK -> ST-A01-PICK-V2 while keeping exact coordinates and multi-AP metadata
+	renamedLayout := initialLayout
+	renamedLayout.Stations = []LayoutStationInput{
+		{Code: "ST-A01-PICK-V2", AreaID: &area.ID, NodeCode: "N-A01-FRONT", StationType: "WORKSTATION"},
+		{Code: "ST-A01-PLACE", AreaID: &area.ID, NodeCode: "N-A01-BACK", StationType: "WORKSTATION"},
+	}
+	renamedLayout.Bindings[0].AccessPoints[0].StationCode = "ST-A01-PICK-V2"
+
+	if err := svc.SaveSubMapLayout(ctx, sm.ID, renamedLayout); err != nil {
+		t.Fatalf("renamed SaveSubMapLayout failed: %v", err)
+	}
+
+	snap, err := svc.GetVersionSnapshot(ctx, mv.ID)
+	if err != nil {
+		t.Fatalf("GetVersionSnapshot failed: %v", err)
+	}
+	if len(snap.Nodes) != 2 {
+		t.Fatalf("expected 2 nodes, got %d", len(snap.Nodes))
+	}
+	nodeByCode := make(map[string]domain.Node)
+	for _, n := range snap.Nodes {
+		nodeByCode[n.Code] = n
+	}
+	front := nodeByCode["N-A01-FRONT"]
+	if front.X != 1350 || front.Y != 2475 || front.Z != 320 || front.HeadingDeg != 90 {
+		t.Fatalf("expected exact off-grid coords (1350,2475,320,90), got (%d,%d,%d,%d)", front.X, front.Y, front.Z, front.HeadingDeg)
+	}
+	if len(snap.AccessPoints) != 2 {
+		t.Fatalf("expected 2 access points preserved, got %d", len(snap.AccessPoints))
+	}
+	ops := map[string]int16{}
+	for _, ap := range snap.AccessPoints {
+		ops[ap.Operation] = ap.ApproachDir
+	}
+	if ops["PICK"] != 90 || ops["PLACE"] != 270 {
+		t.Fatalf("expected PICK@90 and PLACE@270, got %+v", ops)
+	}
+}

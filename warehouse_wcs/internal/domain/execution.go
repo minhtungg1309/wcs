@@ -90,10 +90,11 @@ const (
 	ExecStatusRunning    ExecutionStatus = "RUNNING"
 	ExecStatusPaused     ExecutionStatus = "PAUSED"
 	ExecStatusCancelling ExecutionStatus = "CANCELLING"
-	ExecStatusCompleted  ExecutionStatus = "COMPLETED"
-	ExecStatusFailed     ExecutionStatus = "FAILED"
-	ExecStatusCancelled  ExecutionStatus = "CANCELLED"
-	ExecStatusRejected   ExecutionStatus = "REJECTED"
+	ExecStatusCompleted           ExecutionStatus = "COMPLETED"
+	ExecStatusFailed              ExecutionStatus = "FAILED"
+	ExecStatusCancelled           ExecutionStatus = "CANCELLED"
+	ExecStatusRejected            ExecutionStatus = "REJECTED"
+	ExecStatusPendingVerification ExecutionStatus = "PENDING_VERIFICATION"
 )
 
 type ExecutionJob struct {
